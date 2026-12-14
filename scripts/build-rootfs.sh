@@ -26,7 +26,8 @@ MINIROOTFS_SHA256=2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab5
 #   docker-engine : dockerd, docker-proxy, docker-init (containerd, runc, iptables, tini-static, ca-certificates를 의존성으로 설치)
 #   docker-cli    : 배포판 안에서의 진단용 docker 명령
 #   pigz          : 이미지 레이어 압축 해제 가속 (dockerd가 unpigz를 자동 사용)
-PACKAGES="docker-engine docker-cli containerd runc iptables ca-certificates tini-static pigz"
+#   socat         : Gorae 중계. Windows 연결마다 wsl.exe 표준입출력을 /var/run/docker.sock에 잇는다
+PACKAGES="docker-engine docker-cli containerd runc iptables ca-certificates tini-static pigz socat"
 # ---------------------------------------------------------------------------
 
 MIRROR=${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
