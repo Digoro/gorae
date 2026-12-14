@@ -1,0 +1,23 @@
+[package]
+name = "gorae"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight Docker Engine manager for Windows (WSL2)"
+publish = false
+
+[dependencies]
+# 렌더러는 glow(OpenGL)를 쓴다. wgpu 대비 바이너리와 메모리가 작다.
+# system_fonts는 끄고 맑은 고딕을 런타임에 직접 로드한다.
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "clipboard",
+] }
+
+[profile.release]
+# opt-level은 8단계에서 "z"와 3을 측정 비교해서 확정한다.
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
