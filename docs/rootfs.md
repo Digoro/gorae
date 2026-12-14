@@ -150,6 +150,21 @@ userland-proxy를 켜면 `docker-proxy`가 `0.0.0.0`과 `::` 양쪽에 리슨해
 | 같은 시험, userland-proxy=false | ⚠️ `127.0.0.1`만 됨, `[::1]` 연결 거부 |
 | Windows 쪽 리스너 | wslrelay가 `127.0.0.1`, `::1`에만 리슨 |
 
+## 엔진 데이터 위치와 디스크 용량
+
+배포판 VHD(`ext4.vhdx`)에 이미지·컨테이너·볼륨이 모두 쌓인다. 기본 위치는 `%LOCALAPPDATA%\gorae\wsl`(C:)이고,
+C: 용량이 부족한 PC를 위해 위치를 바꿀 수 있게 한다(설정 `data_dir`, 5단계 Settings와 7단계 인스톨러에서 선택).
+
+| 작업 | 명령 | 실측 (2026-12-14, WSL 3.0.5) |
+|---|---|---|
+| 위치 이동 | `wsl --manage gorae --move D:\gorae\wsl` (배포판 정지 상태) | ✅ 369 MB VHD 2.9초. 이미지 유지, 엔진 정상 |
+| 스파스 VHD | `wsl --manage gorae --set-sparse true` | ⚠️ WSL이 "실험적 기능"이라고 경고. 1 GB 이미지 삭제 + `fstrim` + 배포판 정지 후에도 실제 점유 크기가 줄지 않음(1144 MB) |
+| VHD 압축 | `wsl --manage gorae --compact` (배포판 정지, **스파스가 아니어야 함**) | ✅ 1154 MB → 417 MB, 12.9초. 이미지 유지 |
+
+스파스 상태에서는 `--compact`가 `ERROR_VIRTUAL_DISK_LIMITATION`으로 거부된다. 그래서 스파스는 쓰지 않고,
+이미지를 지운 뒤 공간을 돌려받는 "디스크 정리"(엔진 실행 중 `fstrim /` → 엔진 정지 → `--compact` → 재시작)를 제공한다.
+이 PC의 개발용 `gorae` 배포판은 `D:\gorae\wsl`에 있다.
+
 ## Docker Desktop과 동시 실행 (Docker Desktop 4.94.0 / 엔진 29.8.2)
 
 | 항목 | 결과 |
