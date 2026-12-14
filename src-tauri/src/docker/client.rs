@@ -1,0 +1,423 @@
+//! Docker 엔진 API 클라이언트(bollard). 엔진이 연 Windows 쪽 중계 포트(127.0.0.1:<port>)로 HTTP 요청을 보낸다.
+//! 변환 로직은 `model.rs`의 순수 함수를 쓰고, 여기서는 호출과 필드 꺼내기만 한다.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use bollard::API_DEFAULT_VERSION;
+use bollard::Docker;
+use bollard::container::LogOutput;
+use bollard::query_parameters::{
+    ListContainersOptionsBuilder, ListImagesOptionsBuilder, LogsOptionsBuilder, RestartContainerOptionsBuilder,
+    StatsOptionsBuilder, StopContainerOptionsBuilder,
+};
+use futures_util::{Stream, StreamExt};
+use serde::Serialize;
+
+use super::model::*;
+
+/// 컨테이너를 멈출 때 SIGTERM 뒤 기다리는 시간(초). Docker 기본값과 같다.
+const STOP_TIMEOUT_SECS: i32 = 10;
+/// 일반 요청의 제한 시간(초). `stop`이 컨테이너 종료를 기다리므로 넉넉히 둔다.
+const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// 사용자에게 보여 줄 Docker API 오류.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DockerError {
+    pub message: String,
+}
+
+impl fmt::Display for DockerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DockerError {}
+
+impl From<bollard::errors::Error> for DockerError {
+    fn from(e: bollard::errors::Error) -> Self {
+        use bollard::errors::Error::*;
+        let message = match &e {
+            // 엔진이 돌려준 메시지를 그대로 보여 준다(예: "No such container", "port is already allocated").
+            DockerResponseServerError { message, .. } => message.clone(),
+            other => other.to_string(),
+        };
+        Self { message }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, DockerError>;
+
+#[derive(Debug, Clone)]
+pub struct EngineVersion {
+    /// `29.10.2`
+    pub version: String,
+    pub api_version: String,
+}
+
+#[derive(Clone)]
+pub struct DockerApi {
+    docker: Docker,
+}
+
+impl DockerApi {
+    /// `127.0.0.1:<port>`의 중계에 연결한다. 연결은 요청할 때 맺는다(여기서는 실패하지 않는다).
+    pub fn connect(port: u16) -> Result<Self> {
+        Self::connect_with_timeout(port, REQUEST_TIMEOUT_SECS)
+    }
+
+    /// 이벤트·로그처럼 오래 열어 두는 스트림용. 사실상 제한 시간이 없다.
+    pub fn connect_for_streams(port: u16) -> Result<Self> {
+        Self::connect_with_timeout(port, 60 * 60 * 24 * 365)
+    }
+
+    fn connect_with_timeout(port: u16, timeout: u64) -> Result<Self> {
+        let docker = Docker::connect_with_http(&format!("http://127.0.0.1:{port}"), timeout, API_DEFAULT_VERSION)?;
+        Ok(Self { docker })
+    }
+
+    pub async fn version(&self) -> Result<EngineVersion> {
+        let v = self.docker.version().await?;
+        Ok(EngineVersion { version: v.version.unwrap_or_default(), api_version: v.api_version.unwrap_or_default() })
+    }
+
+    pub async fn list_containers(&self) -> Result<Vec<ContainerRow>> {
+        let opts = ListContainersOptionsBuilder::default().all(true).build();
+        let list = self.docker.list_containers(Some(opts)).await?;
+        let now = now_unix();
+        let mut rows: Vec<ContainerRow> = list
+            .into_iter()
+            .map(|c| {
+                let id = c.id.unwrap_or_default();
+                let state = enum_str(&c.state);
+                let status = c.status.unwrap_or_default();
+                let ports: Vec<_> = c
+                    .ports
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| (p.public_port, p.private_port, enum_str(&p.typ)))
+                    .collect();
+                let image = c.image.unwrap_or_default();
+                ContainerRow {
+                    short_id: short_id(&id),
+                    name: container_name(&c.names.unwrap_or_default()),
+                    // 태그가 없어진 이미지는 `sha256:...`로 오므로 짧게 줄인다.
+                    image: if image.starts_with("sha256:") { short_id(&image) } else { image },
+                    state: state_view(&state, &status),
+                    ports: format_ports(&ports),
+                    created: relative_time_ko(c.created.unwrap_or(now), now),
+                    id,
+                }
+            })
+            .collect();
+        // 실행 중인 것을 위로, 그 안에서는 이름순(시안의 목록 순서와 비슷하게)
+        rows.sort_by(|a, b| {
+            let ra = a.state.kind != StateKind::Running;
+            let rb = b.state.kind != StateKind::Running;
+            ra.cmp(&rb).then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(rows)
+    }
+
+    /// 이미지 목록과 사용량 합계(바이트). "사용 중"은 컨테이너(중지된 것 포함)가 쓰는 이미지.
+    pub async fn list_images(&self) -> Result<(Vec<ImageRow>, u64)> {
+        let images = self.docker.list_images(Some(ListImagesOptionsBuilder::default().build())).await?;
+        let containers = self.docker.list_containers(Some(ListContainersOptionsBuilder::default().all(true).build())).await?;
+        let used: HashSet<String> = containers.into_iter().filter_map(|c| c.image_id).collect();
+        let now = now_unix();
+        let mut total: u64 = 0;
+        let mut rows = Vec::new();
+        for im in images {
+            let size = im.size.max(0) as u64;
+            total += size;
+            let in_use = used.contains(&im.id);
+            let tags = if im.repo_tags.is_empty() { vec!["<none>:<none>".to_string()] } else { im.repo_tags.clone() };
+            for t in tags {
+                let (repo, tag) = if t == "<none>:<none>" { ("<none>".to_string(), "<none>".to_string()) } else { split_repo_tag(&t) };
+                rows.push(ImageRow {
+                    id: im.id.clone(),
+                    short_id: short_id(&im.id),
+                    repo,
+                    tag,
+                    size,
+                    size_label: format_size(size),
+                    created: relative_time_ko(im.created, now),
+                    in_use,
+                });
+            }
+        }
+        rows.sort_by(|a, b| a.repo.cmp(&b.repo).then_with(|| a.tag.cmp(&b.tag)));
+        Ok((rows, total))
+    }
+
+    pub async fn inspect(&self, id: &str) -> Result<ContainerDetail> {
+        let c = self.docker.inspect_container(id, None).await?;
+        let full_id = c.id.clone().unwrap_or_default();
+        let state = c.state.clone().unwrap_or_default();
+        let status = enum_str(&state.status);
+        let uptime = if status == "running" { state.started_at.as_deref().and_then(started_ago_ko) } else { None };
+        let cfg = c.config.clone().unwrap_or_default();
+        let host = c.host_config.clone().unwrap_or_default();
+        let net = c.network_settings.clone().unwrap_or_default();
+
+        // 첫 번째 네트워크의 이름과 IP
+        let (network, ip) = net
+            .networks
+            .as_ref()
+            .and_then(|m| {
+                let mut names: Vec<_> = m.keys().cloned().collect();
+                names.sort();
+                names.into_iter().next().map(|n| {
+                    let ip = m[&n].ip_address.clone().unwrap_or_default();
+                    (n, ip)
+                })
+            })
+            .unwrap_or_default();
+
+        let mut ports: Vec<PortView> = Vec::new();
+        if let Some(map) = &net.ports {
+            let mut keys: Vec<_> = map.keys().cloned().collect();
+            keys.sort();
+            for k in keys {
+                for b in map[&k].clone().unwrap_or_default() {
+                    let text = format_port_binding(b.host_ip.as_deref().unwrap_or(""), b.host_port.as_deref().unwrap_or(""), &k);
+                    // IPv4/IPv6 중복은 한 번만
+                    if !ports.iter().any(|p| p.text == text) {
+                        ports.push(PortView { text });
+                    }
+                }
+            }
+        }
+
+        let mounts = c
+            .mounts
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let kind = enum_str(&m.typ);
+                let source = if kind == "volume" { m.name.clone().or(m.source.clone()).unwrap_or_default() } else { m.source.clone().unwrap_or_default() };
+                MountView { kind, source, destination: m.destination.unwrap_or_default(), read_only: !m.rw.unwrap_or(true) }
+            })
+            .collect();
+
+        Ok(ContainerDetail {
+            short_id: short_id(&full_id),
+            name: c.name.as_deref().map(|n| n.trim_start_matches('/').to_string()).unwrap_or_default(),
+            image: cfg.image.clone().unwrap_or_default(),
+            command: join_command(&cfg.entrypoint.clone().unwrap_or_default(), &cfg.cmd.clone().unwrap_or_default()),
+            restart_policy: {
+                let n = enum_str(&host.restart_policy.as_ref().and_then(|p| p.name));
+                if n.is_empty() { "no".to_string() } else { n }
+            },
+            created_at: c.created.as_ref().map(|d| local_datetime(&enum_string(d))).unwrap_or_default(),
+            restart_count: c.restart_count.unwrap_or(0),
+            state: state_view_from_inspect(&status, state.exit_code.unwrap_or(0), uptime),
+            network,
+            ip,
+            ports,
+            mounts,
+            env: parse_env(&cfg.env.unwrap_or_default()),
+            id: full_id,
+        })
+    }
+
+    pub async fn start_container(&self, id: &str) -> Result<()> {
+        self.docker.start_container(id, None).await?;
+        Ok(())
+    }
+
+    pub async fn stop_container(&self, id: &str) -> Result<()> {
+        let opts = StopContainerOptionsBuilder::default().t(STOP_TIMEOUT_SECS).build();
+        self.docker.stop_container(id, Some(opts)).await?;
+        Ok(())
+    }
+
+    pub async fn restart_container(&self, id: &str) -> Result<()> {
+        let opts = RestartContainerOptionsBuilder::default().t(STOP_TIMEOUT_SECS).build();
+        self.docker.restart_container(id, Some(opts)).await?;
+        Ok(())
+    }
+
+    /// 마지막 `tail`줄부터 이어서 받는 로그 스트림. `follow`가 true면 컨테이너가 끝날 때까지 계속 온다.
+    /// 한 번에 여러 줄이 올 수 있어 `LogLine`을 줄 단위로 펼쳐 준다.
+    pub fn logs(&self, id: &str, tail: u32, follow: bool) -> impl Stream<Item = Result<Vec<LogLine>>> + use<> {
+        let opts = LogsOptionsBuilder::default().stdout(true).stderr(true).follow(follow).timestamps(true).tail(&tail.to_string()).build();
+        self.docker.logs(id, Some(opts)).map(|r| match r {
+            Ok(out) => Ok(log_lines(&out)),
+            Err(e) => Err(e.into()),
+        })
+    }
+
+    /// 실시간 사용량 스트림(약 1초에 하나).
+    pub fn stats(&self, id: &str) -> impl Stream<Item = Result<StatsView>> + use<> {
+        let opts = StatsOptionsBuilder::default().stream(true).one_shot(false).build();
+        self.docker.stats(id, Some(opts)).map(|r| match r {
+            Ok(s) => Ok(stats_view(&s)),
+            Err(e) => Err(e.into()),
+        })
+    }
+
+    /// 컨테이너·이미지 변경 이벤트 스트림. 내용은 쓰지 않고 "바뀌었다"는 신호로만 쓴다.
+    pub fn events(&self) -> impl Stream<Item = Result<()>> + use<> {
+        let mut filters: HashMap<String, Vec<String>> = HashMap::new();
+        filters.insert("type".into(), vec!["container".into(), "image".into()]);
+        let opts = bollard::query_parameters::EventsOptionsBuilder::default().filters(&filters).build();
+        self.docker.events(Some(opts)).map(|r| r.map(|_| ()).map_err(DockerError::from))
+    }
+}
+
+/// bollard의 enum/날짜 값을 직렬화한 문자열로 바꾼다. 변형 이름에 의존하지 않기 위해서다.
+fn enum_string<T: Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => String::new(),
+    }
+}
+
+fn enum_str<T: Serialize>(v: &Option<T>) -> String {
+    v.as_ref().map(enum_string).unwrap_or_default()
+}
+
+fn now_unix() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// RFC 3339 시각을 로컬 `2026-12-14 12:41`로. 해석하지 못하면 원문.
+fn local_datetime(rfc3339: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(rfc3339) {
+        Ok(t) => t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+        Err(_) => rfc3339.to_string(),
+    }
+}
+
+/// 시작한 뒤 지난 시간을 `2시간`처럼. 해석하지 못하면 None.
+fn started_ago_ko(started_at: &str) -> Option<String> {
+    let t = chrono::DateTime::parse_from_rfc3339(started_at).ok()?;
+    let secs = (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds().max(0);
+    Some(uptime_ko(secs))
+}
+
+pub fn uptime_ko(secs: i64) -> String {
+    let mins = secs / 60;
+    let hours = mins / 60;
+    let days = hours / 24;
+    if secs < 60 {
+        "방금".into()
+    } else if mins < 60 {
+        format!("{mins}분")
+    } else if hours < 24 {
+        format!("{hours}시간")
+    } else if days < 14 {
+        format!("{days}일")
+    } else if days < 60 {
+        format!("{}주", days / 7)
+    } else {
+        format!("{}개월", days / 30)
+    }
+}
+
+fn log_lines(out: &LogOutput) -> Vec<LogLine> {
+    let (bytes, stderr) = match out {
+        LogOutput::StdErr { message } => (message, true),
+        LogOutput::StdOut { message } | LogOutput::Console { message } => (message, false),
+        LogOutput::StdIn { message } => (message, false),
+    };
+    String::from_utf8_lossy(bytes)
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .map(|line| {
+            let (ts, text) = split_log_timestamp(line);
+            LogLine {
+                time: ts.map(log_time).unwrap_or_default(),
+                level: classify_log(text, stderr),
+                text: text.to_string(),
+                stderr,
+            }
+        })
+        .collect()
+}
+
+/// `2026-12-14T12:41:07.123456789Z` → 로컬 `12:41:07`
+fn log_time(ts: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
+fn stats_view(s: &bollard::models::ContainerStatsResponse) -> StatsView {
+    let cpu = s.cpu_stats.clone().unwrap_or_default();
+    let pre = s.precpu_stats.clone().unwrap_or_default();
+    let total = cpu.cpu_usage.as_ref().and_then(|u| u.total_usage).unwrap_or(0);
+    let pre_total = pre.cpu_usage.as_ref().and_then(|u| u.total_usage).unwrap_or(0);
+    let cpu_percent = cpu_percent(
+        total,
+        pre_total,
+        cpu.system_cpu_usage.unwrap_or(0),
+        pre.system_cpu_usage.unwrap_or(0),
+        cpu.online_cpus.unwrap_or(1),
+    );
+    let mem = s.memory_stats.clone().unwrap_or_default();
+    let stats = mem.stats.clone().unwrap_or_default();
+    let (rx, tx) = s
+        .networks
+        .as_ref()
+        .map(|n| n.values().fold((0u64, 0u64), |(r, t), v| (r + v.rx_bytes.unwrap_or(0), t + v.tx_bytes.unwrap_or(0))))
+        .unwrap_or((0, 0));
+    StatsView {
+        cpu_percent,
+        mem_bytes: mem_used(mem.usage.unwrap_or(0), stats.get("inactive_file").copied(), stats.get("cache").copied()),
+        mem_limit: mem.limit.unwrap_or(0),
+        net_rx: rx,
+        net_tx: tx,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uptime_labels() {
+        assert_eq!(uptime_ko(10), "방금");
+        assert_eq!(uptime_ko(5 * 60), "5분");
+        assert_eq!(uptime_ko(2 * 3600 + 5), "2시간");
+        assert_eq!(uptime_ko(3 * 86400), "3일");
+        assert_eq!(uptime_ko(15 * 86400), "2주");
+        assert_eq!(uptime_ko(90 * 86400), "3개월");
+    }
+
+    #[test]
+    fn log_chunks_split_into_lines() {
+        let out = LogOutput::StdErr {
+            message: "2026-12-14T12:41:07.5Z [error] boom\r\n2026-12-14T12:41:08Z second\n".as_bytes().to_vec().into(),
+        };
+        let lines = log_lines(&out);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "[error] boom");
+        assert!(lines[0].stderr);
+        assert_eq!(lines[0].level, LogLevel::Error);
+        assert_eq!(lines[1].text, "second");
+        assert_eq!(lines[1].time.len(), 8);
+    }
+
+    #[test]
+    fn local_datetime_parses_docker_timestamps() {
+        let s = local_datetime("2026-12-14T03:41:07.123456789Z");
+        assert_eq!(s.len(), 16, "{s}");
+        assert_eq!(local_datetime("garbage"), "garbage");
+    }
+
+    #[test]
+    fn enum_strings() {
+        assert_eq!(enum_str(&Some("running")), "running");
+        assert_eq!(enum_str::<String>(&None), "");
+    }
+
+    #[test]
+    fn server_error_message_is_kept() {
+        let e: DockerError = bollard::errors::Error::DockerResponseServerError { status_code: 404, message: "No such container: x".into() }.into();
+        assert_eq!(e.message, "No such container: x");
+    }
+}
