@@ -182,8 +182,10 @@ impl DockerApi {
             for k in keys {
                 for b in map[&k].clone().unwrap_or_default() {
                     let text = format_port_binding(b.host_ip.as_deref().unwrap_or(""), b.host_port.as_deref().unwrap_or(""), &k);
-                    // IPv4/IPv6 중복은 한 번만
-                    if !ports.iter().any(|p| p.text == text) {
+                    // 같은 포트를 IPv6(`::`)로도 여는 항목은 IPv4(`0.0.0.0`) 줄과 겹쳐 보이므로 한 번만 보인다.
+                    let dup_v6 = b.host_ip.as_deref() == Some("::")
+                        && map[&k].clone().unwrap_or_default().iter().any(|o| o.host_ip.as_deref() == Some("0.0.0.0") && o.host_port == b.host_port);
+                    if !dup_v6 && !ports.iter().any(|p| p.text == text) {
                         ports.push(PortView { text });
                     }
                 }

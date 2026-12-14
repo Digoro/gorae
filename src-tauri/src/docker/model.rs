@@ -214,9 +214,11 @@ pub fn state_view_from_inspect(status: &str, exit_code: i64, uptime_ko: Option<S
     }
 }
 
+/// 종료 코드 0은 정상 종료, 143(SIGTERM)은 `docker stop`으로 멈춘 것이라 오류로 보이지 않게 한다.
+/// 137(SIGKILL)은 강제 종료나 메모리 부족일 수 있어 오류로 둔다.
 fn exited_view(code: i64) -> StateView {
-    if code == 0 {
-        StateView { kind: StateKind::Exited, label: "종료됨 (0)".into() }
+    if code == 0 || code == 143 {
+        StateView { kind: StateKind::Exited, label: format!("종료됨 ({code})") }
     } else {
         StateView { kind: StateKind::Failed, label: format!("오류 종료 ({code})") }
     }
@@ -441,6 +443,9 @@ mod tests {
         assert_eq!((v.kind, v.label.as_str()), (StateKind::Exited, "종료됨 (0)"));
         let v = state_view("exited", "Exited (137) 2 weeks ago");
         assert_eq!((v.kind, v.label.as_str()), (StateKind::Failed, "오류 종료 (137)"));
+        // docker stop(SIGTERM)은 오류가 아니다
+        let v = state_view("exited", "Exited (143) 3 seconds ago");
+        assert_eq!((v.kind, v.label.as_str()), (StateKind::Exited, "종료됨 (143)"));
         assert_eq!(state_view("restarting", "Restarting (1) 3 seconds ago").kind, StateKind::Restarting);
         assert_eq!(state_view("paused", "Up 1 minute (Paused)").kind, StateKind::Paused);
         assert_eq!(state_view("created", "Created").label, "생성됨");

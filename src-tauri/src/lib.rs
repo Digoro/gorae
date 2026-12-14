@@ -2,6 +2,7 @@
 //!
 //! 바이너리(main.rs)와 통합 테스트·예제가 함께 쓰도록 모듈을 라이브러리로 둔다.
 
+pub mod app;
 pub mod config;
 pub mod docker;
 pub mod engine;

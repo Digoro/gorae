@@ -15,11 +15,13 @@ pub struct Config {
     pub engine_port: u16,
     /// 엔진 데이터(배포판 VHD) 폴더. 없으면 기본값 %LOCALAPPDATA%\gorae\wsl.
     pub data_dir: Option<PathBuf>,
+    /// 화면 테마. "dark" 또는 "light".
+    pub theme: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { engine_port: DEFAULT_ENGINE_PORT, data_dir: None }
+        Self { engine_port: DEFAULT_ENGINE_PORT, data_dir: None, theme: "dark".to_string() }
     }
 }
 
@@ -103,7 +105,7 @@ mod tests {
     fn roundtrip_with_korean_path() {
         let dir = std::env::temp_dir().join(format!("gorae-config-test-{}", std::process::id()));
         let path = dir.join("config.toml");
-        let c = Config { engine_port: 2376, data_dir: Some(PathBuf::from(r"D:\고래\wsl")) };
+        let c = Config { engine_port: 2376, data_dir: Some(PathBuf::from(r"D:\고래\wsl")), theme: "light".to_string() };
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
         std::fs::remove_dir_all(&dir).unwrap();

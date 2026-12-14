@@ -140,6 +140,18 @@ impl Engine {
         self.config.lock().unwrap().port = port;
     }
 
+    /// 배포판(WSL VM)의 메모리 사용량(바이트). `/proc/meminfo`의 전체 − 사용 가능. 실행 중이 아니면 None.
+    pub async fn memory_used(&self) -> Option<u64> {
+        if !self.state().is_running() {
+            return None;
+        }
+        let out = wsl::exec("/bin/cat", ["/proc/meminfo"]).await.ok()?;
+        if !out.success() {
+            return None;
+        }
+        parse_meminfo_used(&out.stdout)
+    }
+
     fn set_state(&self, s: EngineState) {
         tracing::info!(state = ?s, "엔진 상태");
         self.state_tx.send_replace(s);
@@ -343,6 +355,16 @@ async fn stop_dockerd_in_distro() {
     }
 }
 
+/// `/proc/meminfo`에서 `MemTotal - MemAvailable`(바이트)을 계산한다.
+pub fn parse_meminfo_used(text: &str) -> Option<u64> {
+    let kb = |key: &str| -> Option<u64> {
+        text.lines().find_map(|l| l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse().ok())
+    };
+    let total = kb("MemTotal:")?;
+    let avail = kb("MemAvailable:")?;
+    Some(total.saturating_sub(avail) * 1024)
+}
+
 /// 데이터 이동 대상 폴더 검증. (순수 함수: 단위 테스트 대상)
 pub fn validate_new_data_dir(current: &Path, new_dir: &Path, vhd_size: u64, free: Option<u64>) -> Result<(), EngineError> {
     let invalid = |msg: String| Err(EngineError::new(ErrorKind::InvalidDataDir, msg));
@@ -425,6 +447,13 @@ mod tests {
         let new = Path::new(r"Z:\gorae-nonexistent\wsl");
         assert!(validate_new_data_dir(Path::new(r"C:\a"), new, 10 * GB, Some(10 * GB)).is_err());
         assert!(validate_new_data_dir(Path::new(r"C:\a"), new, 10 * GB, Some(12 * GB)).is_ok());
+    }
+
+    #[test]
+    fn meminfo_used() {
+        let t = "MemTotal:        8101536 kB\nMemFree:         7000000 kB\nMemAvailable:    7678272 kB\n";
+        assert_eq!(parse_meminfo_used(t), Some((8101536 - 7678272) * 1024));
+        assert_eq!(parse_meminfo_used("MemTotal: 1 kB\n"), None);
     }
 
     #[test]
