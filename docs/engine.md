@@ -1,6 +1,6 @@
 # engine 모듈 설계
 
-`src/engine/`은 WSL 점검, 배포판 import, dockerd 시작/중지, Windows 쪽 중계, 헬스체크를 맡는다.
+`src-tauri/src/engine/`은 WSL 점검, 배포판 import, dockerd 시작/중지, Windows 쪽 중계, 헬스체크를 맡는다.
 UI와 트레이는 `Engine::subscribe()`로 상태를 받아서 그리기만 한다.
 
 ## 구성

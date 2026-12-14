@@ -6,14 +6,9 @@ description = "Lightweight Docker Engine manager for Windows (WSL2)"
 publish = false
 
 [dependencies]
-# 렌더러는 glow(OpenGL)를 쓴다. wgpu 대비 바이너리와 메모리가 작다.
-# system_fonts는 끄고 맑은 고딕을 런타임에 직접 로드한다.
-eframe = { version = "0.38", default-features = false, features = [
-    "glow",
-    "default_fonts",
-    "clipboard",
-] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2", features = ["tray-icon"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "time", "sync", "fs"] }
 toml = "1.2.3"
 tracing = "0.1.44"
@@ -28,3 +23,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

@@ -1,0 +1,8 @@
+{
+  "name": "gorae",
+  "private": true,
+  "scripts": {
+    "ui": "npm --prefix ui run dev",
+    "tauri": "node ui/node_modules/@tauri-apps/cli/tauri.js"
+  }
+}
