@@ -18,17 +18,17 @@ drvfs(`/mnt/d/...`)에서는 소유자/권한을 기록할 수 없어서 작업 
 
 ```
 docker.exe ──TCP──▶ Gorae (Windows 127.0.0.1:2375)
-                      │ 연결마다 wsl.exe -d gorae -u root --exec /usr/bin/socat -t 31536000 - UNIX-CONNECT:/var/run/docker.sock
+                      │ 연결마다 wsl.exe -d gorae -u root --exec /usr/local/bin/gorae-relay
                       ▼ (표준입출력 파이프)
-                   socat ──▶ /var/run/docker.sock ──▶ dockerd (VM 안에 TCP 리스너 없음)
+              gorae-relay ──▶ /var/run/docker.sock ──▶ dockerd (VM 안에 TCP 리스너 없음)
 ```
 
 - dockerd 실행: `wsl.exe -d gorae -u root --exec /usr/bin/dockerd -H unix:///var/run/docker.sock`
   (Gorae가 이 프로세스를 붙들고 있는다. 프로세스가 없으면 WSL이 배포판을 내린다.)
-- Windows 쪽 `127.0.0.1:<포트>`는 Gorae가 직접 열고, 연결마다 위 명령으로 socat을 띄워 표준입출력을 중계한다.
-  클라이언트가 송신을 닫으면(half-close) socat의 stdin만 닫고, 엔진 응답은 끝까지 전달한다.
-- socat의 `-t 31536000`: socat은 한쪽 EOF 후 기본 0.5초만 기다리고 닫는다. 그러면 `docker run`처럼 송신을 먼저 닫고
-  오래 출력을 받는 연결이 끊기므로, 사실상 무제한으로 둔다. 연결 종료는 엔진 쪽 EOF나 Gorae의 프로세스 정리로 일어난다.
+- Windows 쪽 `127.0.0.1:<포트>`는 Gorae가 직접 열고, 연결마다 위 명령으로 gorae-relay를 띄워 표준입출력을 중계한다.
+  클라이언트가 송신을 닫으면(half-close) 소켓의 쓰기 쪽만 닫고, 엔진 응답은 끝까지 전달한다.
+- 반대로 엔진이 먼저 연결을 닫으면 gorae-relay는 stdin이 열려 있어도 바로 종료한다. wsl.exe는 자식 프로세스가 끝나야 stdout EOF를
+  Windows에 알려 주기 때문이다.
 - `wsl.exe --exec`는 `/sbin`을 PATH에서 찾지 못하므로(`execvpe(apk) failed`) 실행 파일은 항상 절대 경로로 준다.
 
 ### 이 방식을 택한 이유: WSL localhost 포워딩의 half-close 버그
@@ -56,7 +56,17 @@ WSL 저장소에 이 문제의 수정 PR이 있으나 2026-12-14 현재 병합�
 - VM eth0 IP로 직접 TCP 중계: 가장 빠르지만 IP가 부팅마다 바뀌고, 사내 VPN이 WSL 내부망 경로를 막으면 끊긴다.
 - 단일 `wsl.exe` 위에서 연결 다중화: 빠르고 견고하지만 VM 안 헬퍼를 직접 만들어야 해서 가장 복잡하다.
 
-### VM 안 중계 도구: socat
+### VM 안 중계 도구: gorae-relay (socat에서 교체)
+
+처음에는 socat을 썼지만 2단계 종단 간 시험에서 문제가 드러나 직접 만든 `gorae-relay`로 바꿨다.
+
+- 증상: 엔진이 먼저 연결을 닫아도(예: `GET /_ping`, `Connection: close`) 클라이언트가 응답 끝(EOF)을 받지 못한다.
+  Windows 쪽 `docker run -i alpine echo hi`는 `hi`를 출력한 뒤에도 15초 넘게 끝나지 않았다(stdin을 열어 둔 경우).
+- 원인: `wsl.exe`는 배포판 안 프로세스가 **종료**해야 stdout EOF를 Windows에 알린다(stdout만 닫는 대조 시험에서도 프로세스 종료까지 EOF가 안 옴).
+  socat은 stdin이 열려 있는 동안 엔진 쪽 EOF 뒤에도 끝나지 않는다. `STDIO`, `STDIN!!STDOUT,shut-close` 등 옵션 변형도 모두 같았다.
+- 해결: `tools/gorae-relay`. 규칙은 둘뿐이다. stdin EOF → 소켓 쓰기 쪽만 닫고 응답은 끝까지 전달(half-close),
+  엔진 EOF → 즉시 종료. 시험: `docker run -i`가 약 1~4초(컨테이너 실행 시간)에 끝난다.
+- `docker system dial-stdio`는 같은 문제가 없지만 연결당 31 MB라 채택하지 않았다.
 
 | 도구 | VM 메모리(연결당 RSS) | `wsl.exe` 실행~첫 응답 |
 |---|---|---|
@@ -84,7 +94,7 @@ Windows 쪽 `wsl.exe`는 연결당 private 메모리 약 1.4 MB.
 | `docker-engine` | dockerd, docker-proxy, docker-init. containerd, runc, iptables(ip6tables 포함), tini-static, ca-certificates를 의존성으로 함께 설치한다 |
 | `docker-cli` | 배포판 안에서의 진단용(`wsl -d gorae -- docker ...`). 약 34 MB |
 | `pigz` | dockerd가 이미지 레이어를 풀 때 `unpigz`를 자동으로 써서 pull이 빨라진다. 160 KB |
-| `socat` | Gorae 중계. readline/ncurses 의존성 포함 약 1.4 MB |
+| (`gorae-relay`) | 패키지가 아니라 `tools/gorae-relay`(표준 라이브러리만 쓰는 Rust, 약 320 KB)를 rootfs 빌드 중 Alpine의 rust로 빌드해 `/usr/local/bin`에 넣는다. 빌드 도구는 임시 패키지로 설치했다 지운다 |
 
 넣지 않은 것: `docker-cli-buildx`(Windows 쪽 CLI에 번들), `iptables-legacy`(WSL 커널 6.18에서 nf_tables 백엔드가 동작함),
 `nftables`(아래 경고 참고, 동작에는 불필요), `e2fsprogs` 등 파일시스템 도구, OpenRC 서비스 스크립트 활용(쓰지 않음).

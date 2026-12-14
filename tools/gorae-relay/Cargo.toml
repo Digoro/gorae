@@ -1,0 +1,15 @@
+[package]
+name = "gorae-relay"
+version = "0.1.0"
+edition = "2021"
+description = "Gorae 배포판 안에서 표준입출력을 dockerd 유닉스 소켓에 잇는 작은 중계기"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

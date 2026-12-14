@@ -1,0 +1,7 @@
+//! Gorae: Windows용 경량 Docker Engine 관리 앱.
+//!
+//! 바이너리(main.rs)와 통합 테스트·예제가 함께 쓰도록 모듈을 라이브러리로 둔다.
+
+pub mod config;
+pub mod engine;
+pub mod logging;

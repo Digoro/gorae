@@ -26,8 +26,8 @@ MINIROOTFS_SHA256=2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab5
 #   docker-engine : dockerd, docker-proxy, docker-init (containerd, runc, iptables, tini-static, ca-certificates를 의존성으로 설치)
 #   docker-cli    : 배포판 안에서의 진단용 docker 명령
 #   pigz          : 이미지 레이어 압축 해제 가속 (dockerd가 unpigz를 자동 사용)
-#   socat         : Gorae 중계. Windows 연결마다 wsl.exe 표준입출력을 /var/run/docker.sock에 잇는다
-PACKAGES="docker-engine docker-cli containerd runc iptables ca-certificates tini-static pigz socat"
+#   (중계기 gorae-relay는 패키지가 아니라 tools/gorae-relay를 빌드해 넣는다. 아래 3-1)
+PACKAGES="docker-engine docker-cli containerd runc iptables ca-certificates tini-static pigz"
 # ---------------------------------------------------------------------------
 
 MIRROR=${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
@@ -100,7 +100,21 @@ chroot "$ROOT" /sbin/apk upgrade --no-cache
 chroot "$ROOT" /sbin/apk add --no-cache $PACKAGES
 
 DOCKER_VERSION=$(chroot "$ROOT" /sbin/apk info -e -v docker-engine | sed 's/^docker-engine-//')
+
+# 3-1. gorae-relay 빌드. 빌드 도구(rust, cargo)는 임시 패키지로 설치했다가 지운다(rootfs에 남기지 않음).
+log "gorae-relay 빌드"
+chroot "$ROOT" /sbin/apk add --no-cache --virtual .gorae-build rust cargo
+RUST_VERSION=$(chroot "$ROOT" /sbin/apk info -e -v rust | sed 's/^rust-//')
+mkdir -p "$ROOT/tmp/gorae-relay"
+cp -r "$REPO_DIR/tools/gorae-relay/Cargo.toml" "$REPO_DIR/tools/gorae-relay/src" "$ROOT/tmp/gorae-relay/"
+chroot "$ROOT" /bin/sh -c 'cd /tmp/gorae-relay && /usr/bin/cargo build --release --target-dir /tmp/gorae-relay/target'
+install -d -m 0755 "$ROOT/usr/local/bin"
+install -m 0755 "$ROOT/tmp/gorae-relay/target/release/gorae-relay" "$ROOT/usr/local/bin/gorae-relay"
+chroot "$ROOT" /sbin/apk del .gorae-build
+rm -rf "$ROOT/tmp/gorae-relay" "$ROOT/root/.cargo"
+
 chroot "$ROOT" /sbin/apk info -v | sort > "$OUT_DIR/gorae-rootfs.manifest.txt"
+echo "gorae-relay (built with rust-$RUST_VERSION)" >> "$OUT_DIR/gorae-rootfs.manifest.txt"
 cleanup
 
 # 4. Gorae 설정 파일 배치

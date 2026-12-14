@@ -38,9 +38,6 @@ Gorae가 내려받아 쓰는 외부 바이너리는 모두 버전을 고정하�
 | libgcc | 15.2.0-r9 | GPL-2.0-or-later AND LGPL-2.1-or-later (런타임 예외) |
 | ca-certificates (+bundle) | 20261020-r0 | MPL-2.0 AND MIT |
 | pigz | 2.8-r1 | Zlib |
-| socat | 1.8.1.3-r1 | GPL-2.0-only AND MIT AND OpenSSL |
-| readline (socat 의존성) | 8.3.3-r1 | GPL-3.0-or-later |
-| libncursesw, ncurses-terminfo-base (readline 의존성) | 6.6_p20261114-r0 | X11 |
 | openssl (libcrypto3, libssl3) | 3.5.10-r0 | Apache-2.0 |
 | busybox (+binsh, ssl_client) | 1.38.0-r9 | GPL-2.0-only |
 | musl, musl-utils | 1.2.6-r7 | MIT (musl-utils 일부 BSD-2-Clause, GPL-2.0-or-later) |
