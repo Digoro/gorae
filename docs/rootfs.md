@@ -150,6 +150,17 @@ userland-proxy를 켜면 `docker-proxy`가 `0.0.0.0`과 `::` 양쪽에 리슨해
 | 같은 시험, userland-proxy=false | ⚠️ `127.0.0.1`만 됨, `[::1]` 연결 거부 |
 | Windows 쪽 리스너 | wslrelay가 `127.0.0.1`, `::1`에만 리슨 |
 
+## Docker Desktop과 동시 실행 (Docker Desktop 4.94.0 / 엔진 29.8.2)
+
+| 항목 | 결과 |
+|---|---|
+| 두 엔진 동시 기동 | ✅ 각자 동작. Docker Desktop은 `\\.\pipe\docker_engine`, Gorae는 `127.0.0.1:2375`. hello-world 정상 |
+| 내부 네트워크 | ✅ gorae 배포판에서 Docker Desktop의 인터페이스가 보이지 않고, `docker0`(172.17.0.0/16)도 충돌하지 않음 |
+| 같은 호스트 포트, **Gorae가 먼저** | ⚠️ Docker Desktop 컨테이너도 **오류 없이** 시작됨. Windows `localhost`/`127.0.0.1`/`[::1]`은 Gorae로, Docker Desktop은 Windows `::`(모든 주소)에 리슨하므로 다른 PC에서는 Docker Desktop으로 감 → 조용히 엇갈림 |
+| 같은 호스트 포트, **Docker Desktop이 먼저** | ❌ Gorae 쪽 `docker run -p`가 `failed to bind host port 0.0.0.0:8080/tcp: address already in use`로 실패. Docker Desktop의 포트가 같은 WSL VM 안에서도 점유되기 때문 |
+
+6단계 충돌 경고 화면에서는 "Docker Desktop이 실행 중이면 퍼블리시 포트가 겹칠 수 있고, 먼저 연 쪽이 우선하거나 조용히 엇갈린다"를 안내한다.
+
 ## 알려진 한계와 관찰
 
 - **퍼블리시 포트는 Windows 로컬에서만 접속된다**: Docker Desktop은 Windows의 모든 인터페이스(0.0.0.0)에 열어 같은 네트워크의
