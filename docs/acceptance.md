@@ -8,7 +8,7 @@
 | 1 | `docker version` client/server | 통과 | client 29.8.2 / server 29.10.2 |
 | 2 | `docker run --rm hello-world` | 통과 | "Hello from Docker!" 출력, 종료 코드 0 |
 | 3 | `-p 8080:80 nginx` → localhost:8080 | 통과 | `Invoke-WebRequest` HTTP 200 (브라우저가 아닌 HTTP 클라이언트로 확인) |
-| 4 | Windows 폴더 바인드 마운트 | **실패, 우회법 있음** | 아래 참고 |
+| 4 | Windows 폴더 바인드 마운트 | **실패(알려진 제한, 안내로 처리)** | `C:\...` 형태는 안 되고 `/mnt/c/...`는 됨. 아래 참고 |
 | 5 | Gorae 창에 이미지·컨테이너 표시 | 통과 | 창 캡처에서 컨테이너 3개·이미지 4개 표시(`docs/screenshots` 아님, 임시 캡처) |
 | 6 | 창을 닫아도 엔진 유지 | 통과 | 창 닫은 뒤 `docker ps`에 컨테이너, localhost:8080 HTTP 200, WebView2 프로세스는 사라지고 gorae.exe 11 MB만 남음 |
 | 7 | 재부팅 후 자동 시작 | **미확인** | PC 재부팅이 필요해 하지 않음(자동 시작 Run 키가 만들어지는 것과 `--background` 인자는 7단계에서 확인) |
@@ -21,7 +21,8 @@
 - `docker run -v C:\Users\...\test:/data` → `invalid mode: /data`. dockerd는 Linux라 `C:`의 콜론을 구분자로 읽는다.
   `--mount type=bind,source=C:\...`도 `mount path must be absolute`로 실패한다. Docker Desktop은 자체 구성요소가 이 경로를 변환해 준다.
 - `-v /mnt/c/Users/이상훈/gorae-acc-test:/data`는 **동작**(한글 경로 포함, 파일 목록 확인).
-- 해결 후보(미구현, 결정 필요):
+- **결정(2026-12-15): 안내만 한다.** README의 "알아 둘 제한"에 `/mnt/c/...` 사용법과 compose 주의를 적었다. 아래 2·3은 하지 않기로 했다(필요해지면 별도 단계).
+- 검토한 해결 후보:
   1. 안내만(README에 `/mnt/c/...` 사용법) — 현재 상태.
   2. Gorae의 2375 중계에서 HTTP 요청 본문을 읽어 `Binds`/`Mounts.Source`의 `C:\...`를 `/mnt/c/...`로 바꾼다. CLI·compose 모두 해결되지만, 요청 파싱·Content-Length 재계산·스트림 업그레이드 처리가 필요한 큰 작업이고 오동작 위험이 있다.
   3. 배포판에 `/c` → `/mnt/c` 링크를 두어 Git Bash식 `/c/Users/...` 경로를 허용(`C:\` 형태는 여전히 안 됨).
