@@ -292,6 +292,9 @@ pub fn show_main_window(app: &AppHandle) {
         }
         match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
             Ok(w) => {
+                // 제목 표시줄은 앱 테마(설정)를 따른다. 지정하지 않으면 Windows 시스템 설정을 따라 어긋난다.
+                let theme = h.state::<AppState>().config.lock().unwrap().theme.clone();
+                let _ = w.set_theme(Some(to_window_theme(&theme)));
                 let _ = w.set_focus();
             }
             Err(e) => {
@@ -564,11 +567,21 @@ fn save_config(state: &AppState, f: impl FnOnce(&mut Config)) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub fn set_theme(state: State<'_, AppState>, theme: String) -> Result<(), String> {
+pub fn set_theme(app: AppHandle, state: State<'_, AppState>, theme: String) -> Result<(), String> {
     if theme != "dark" && theme != "light" {
         return Err(format!("알 수 없는 테마: {theme}"));
     }
-    save_config(&state, |c| c.theme = theme)
+    let t = to_window_theme(&theme);
+    save_config(&state, |c| c.theme = theme)?;
+    // 열려 있는 창의 제목 표시줄도 바로 바꾼다
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_theme(Some(t));
+    }
+    Ok(())
+}
+
+fn to_window_theme(theme: &str) -> tauri::Theme {
+    if theme == "light" { tauri::Theme::Light } else { tauri::Theme::Dark }
 }
 
 #[tauri::command]
