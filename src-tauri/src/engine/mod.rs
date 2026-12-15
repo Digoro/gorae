@@ -227,7 +227,9 @@ impl Engine {
             if let Some(exit) = exit_rx.borrow().clone() {
                 return Err(exit.to_error());
             }
-            if ping::ping_once(cfg.port, Duration::from_secs(3)).await {
+            // 시도당 제한은 넉넉히 둔다: 보안 프로그램이 있는 PC에서는 wsl.exe 한 번 실행에 3~7초가 걸려,
+            // 3초로 끊으면 매번 처음부터 다시 시작해 영영 성공하지 못한다(실측).
+            if ping::ping_once(cfg.port, Duration::from_secs(30)).await {
                 return Ok(Running { daemon, relay });
             }
             if Instant::now() >= deadline {
