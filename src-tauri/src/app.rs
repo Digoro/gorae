@@ -251,6 +251,30 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 // ---------------------------------------------------------------------------
 // 창과 트레이
 
+/// WebView2 런타임이 없거나 쓸 수 없을 때 흰 창 대신 이유와 해결 방법을 알린다(한 번만).
+/// Windows 10에는 WebView2가 없는 PC가 있고, 회사 정책이 설치를 막기도 한다.
+fn notify_webview_missing(detail: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    tracing::error!(detail, "WebView2 런타임을 사용할 수 없습니다");
+    if SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let text = format!(
+        "Gorae 화면을 띄우려면 Microsoft Edge WebView2 런타임이 필요한데 이 PC에서 찾을 수 없습니다.\n\n\
+         설치: https://developer.microsoft.com/microsoft-edge/webview2 의 \"Evergreen Standalone Installer\"를 \
+         관리자 권한으로 실행한 뒤 Gorae를 다시 실행하세요. 회사 PC에서 설치가 막혀 있으면 IT 담당자에게 \
+         WebView2 런타임 설치를 요청하세요.\n\n(엔진은 화면과 상관없이 동작합니다. 자세한 내용: %LOCALAPPDATA%\\gorae\\logs)\n\n{detail}"
+    );
+    // 메시지 상자가 떠 있는 동안 이벤트 루프를 막지 않도록 별도 스레드에서 띄운다
+    std::thread::spawn(move || {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        // SAFETY: 두 버퍼는 NUL로 끝나고 호출이 끝날 때까지 살아 있다.
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("Gorae").as_ptr(), MB_OK | MB_ICONWARNING) };
+    });
+}
+
 /// 메인 창을 보여 준다. 없으면(닫아서 파괴했으면) 설정(tauri.conf.json)대로 새로 만든다.
 pub fn show_main_window(app: &AppHandle) {
     let h = app.clone();
@@ -262,11 +286,18 @@ pub fn show_main_window(app: &AppHandle) {
             return;
         }
         let Some(cfg) = h.config().app.windows.first().cloned() else { return };
+        if let Err(e) = tauri::webview_version() {
+            notify_webview_missing(&e.to_string());
+            return;
+        }
         match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
             Ok(w) => {
                 let _ = w.set_focus();
             }
-            Err(e) => tracing::error!(error = %e, "창을 만들지 못했습니다"),
+            Err(e) => {
+                tracing::error!(error = %e, "창을 만들지 못했습니다");
+                notify_webview_missing(&e.to_string());
+            }
         }
     });
 }

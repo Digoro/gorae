@@ -365,16 +365,30 @@ end;
 procedure InstallWebView2IfNeeded;
 var
   Code: Integer;
+  Started: Boolean;
+  Why: String;
 begin
-#ifdef WebView2Exe
   if WebView2Installed then Exit;
+  Code := -1;
+  Why := '';
+#ifdef WebView2Exe
   WizardForm.StatusLabel.Caption := 'WebView2 런타임을 설치하는 중...';
   ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-  Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Started := Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log('WebView2 설치기 실행: started=' + IntToStr(Ord(Started)) + ' 종료 코드=' + IntToStr(Code));
+  if not Started then
+    Why := '설치기를 실행하지 못했습니다(백신이나 회사 정책이 막았을 수 있습니다).'
+  else if Code <> 0 then
+    Why := '설치기가 오류로 끝났습니다(종료 코드 ' + IntToStr(Code) + '). 관리자 권한이 필요하거나 회사 정책이 설치를 막았을 수 있습니다.';
+#else
+  Why := '이 설치 파일에는 WebView2 설치기가 들어 있지 않습니다.';
 #endif
   if not WebView2Installed then
-    SuppressibleMsgBox('Microsoft Edge WebView2 런타임이 없습니다. Gorae 화면을 띄우려면 필요합니다.' + #13#10 +
-      'https://developer.microsoft.com/microsoft-edge/webview2 에서 설치한 뒤 Gorae를 실행하세요.', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('Microsoft Edge WebView2 런타임이 없어서 Gorae 화면이 뜨지 않습니다.' + #13#10 + Why + #13#10#13#10 +
+      '관리자 권한으로 "Evergreen Standalone Installer"를 설치한 뒤 Gorae를 실행하세요:' + #13#10 +
+      'https://developer.microsoft.com/microsoft-edge/webview2' + #13#10 +
+      '회사 PC에서 막혀 있으면 IT 담당자에게 WebView2 런타임 설치를 요청하세요. (엔진 자체는 화면과 상관없이 동작합니다.)',
+      mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
