@@ -266,10 +266,49 @@ pub async fn terminate() -> Result<(), EngineError> {
     }
 }
 
+/// `wsl --unregister gorae` — 배포판과 그 안의 모든 데이터를 지운다.
+pub async fn unregister() -> Result<(), EngineError> {
+    let out = run(["--unregister", DISTRO], LONG_TIMEOUT).await?;
+    if out.success() || super::error::is_distro_not_found(&out.message()) {
+        Ok(())
+    } else {
+        Err(out.to_error(ErrorKind::Other))
+    }
+}
+
 /// `wsl --manage gorae --move <new_dir>`
 pub async fn move_distro(new_dir: &Path) -> Result<(), EngineError> {
     let out = run(move_args(new_dir), LONG_TIMEOUT).await?;
     if out.success() { Ok(()) } else { Err(out.to_error(ErrorKind::Other)) }
+}
+
+/// VHD 파일을 다른 프로세스가 쥐고 있지 않을 때까지 기다린다.
+///
+/// 배포판을 `wsl -t`로 끝낸 직후에도 WSL VM이 VHD를 잠시(실측 20~60초, VM 유휴 종료 때까지) 쥐고 있어서
+/// `--manage --move`가 `ERROR_SHARING_VIOLATION`으로 실패한다. wsl.exe를 반복 호출하면 VM의 유휴 타이머가
+/// 늘어나므로, 파일을 독점으로 열어 보는 것으로 확인한다. 다른 배포판이 VM을 붙들고 있으면 시간이 지나도 풀리지 않는다.
+/// (`wsl --shutdown`은 사용자의 다른 배포판까지 끄므로 쓰지 않는다.)
+pub async fn wait_vhd_released(vhd: &Path, timeout: Duration) -> Result<(), EngineError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        // share_mode(0): 다른 누구도 열어 두지 않았을 때만 열린다.
+        match std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(vhd) {
+            Ok(_) => return Ok(()),
+            // 파일이 없으면 기다릴 이유가 없다(이후 단계가 오류를 낸다).
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if std::time::Instant::now() >= deadline => {
+                return Err(EngineError::new(
+                    ErrorKind::Other,
+                    format!(
+                        "WSL이 {}을(를) 아직 사용 중입니다 ({e}). 다른 WSL 배포판이 실행 중이면 끝낸 뒤 다시 시도하세요.",
+                        vhd.display()
+                    ),
+                ));
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    }
 }
 
 /// `wsl --manage gorae --compact`
@@ -290,6 +329,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn vhd_wait_returns_when_file_is_free_or_missing() {
+        let dir = std::env::temp_dir().join(format!("gorae-vhd-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("ext4.vhdx");
+        wait_vhd_released(&f, Duration::from_millis(100)).await.unwrap(); // 없음
+        std::fs::write(&f, "x").unwrap();
+        wait_vhd_released(&f, Duration::from_millis(100)).await.unwrap(); // 아무도 안 씀
+        // 누군가 열어 두면 제한 시간 뒤에 실패한다.
+        let held = std::fs::OpenOptions::new().read(true).open(&f).unwrap();
+        let e = wait_vhd_released(&f, Duration::from_millis(600)).await.unwrap_err();
+        assert!(e.to_string().contains("아직 사용 중"), "{e}");
+        drop(held);
+        wait_vhd_released(&f, Duration::from_millis(100)).await.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn exec_args_use_root_and_exec() {

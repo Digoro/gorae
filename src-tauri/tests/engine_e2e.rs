@@ -96,3 +96,60 @@ async fn restart_after_stop() {
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
 }
+
+/// 데이터 위치를 다른 폴더로 옮겼다가 되돌린다(설정 화면의 "위치 변경"과 같은 순서). 옮긴 뒤에도 엔진이 정상 시작해야 한다.
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요"]
+async fn move_data_there_and_back() {
+    let engine = Engine::new(test_config());
+    let original = engine.data_dir();
+    let other = std::path::PathBuf::from(format!("{}-move-test", original.display()));
+    let _ = std::fs::remove_dir_all(&other);
+
+    // 실행 중에는 거부된다.
+    engine.start().await.expect("엔진 시작");
+    let busy = engine.move_data(&other).await.unwrap_err();
+    assert_eq!(busy.kind, ErrorKind::EngineBusy);
+    engine.stop().await.unwrap();
+
+    let moved = engine.move_data(&other).await.expect("이동");
+    assert_eq!(moved, other);
+    assert_eq!(gorae::engine::wsl::registered_base_path(), Some(other.clone()));
+    assert!(other.join("ext4.vhdx").is_file());
+
+    engine.start().await.expect("이동 뒤 시작");
+    assert!(http("/_ping").await.contains("OK"));
+    engine.stop().await.unwrap();
+
+    engine.move_data(&original).await.expect("되돌리기");
+    assert_eq!(gorae::engine::wsl::registered_base_path(), Some(original.clone()));
+    engine.start().await.expect("되돌린 뒤 시작");
+    assert!(http("/_ping").await.contains("OK"));
+    engine.stop().await.unwrap();
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+/// 디스크 정리(fstrim → 중지 → compact → 재시작)가 끝나고 엔진이 다시 떠야 한다.
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요"]
+async fn clean_disk_restarts_engine() {
+    let engine = Engine::new(test_config());
+    engine.start().await.expect("엔진 시작");
+    let (before, after) = engine.clean_disk().await.expect("디스크 정리");
+    assert!(before > 0 && after > 0 && after <= before + 16 * 1024 * 1024, "{before} -> {after}");
+    assert_eq!(engine.state(), EngineState::Running);
+    assert!(http("/_ping").await.contains("OK"));
+    engine.stop().await.unwrap();
+}
+
+/// 배포판 초기화: 지우고 새로 import해서 다시 뜬다. (개발 PC의 gorae 배포판이 비워진다)
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요. gorae 배포판의 데이터를 지운다"]
+async fn reset_recreates_distro() {
+    let engine = Engine::new(test_config());
+    engine.start().await.expect("엔진 시작");
+    engine.reset().await.expect("초기화");
+    assert_eq!(engine.state(), EngineState::Running);
+    assert!(http("/_ping").await.contains("OK"));
+    engine.stop().await.unwrap();
+}

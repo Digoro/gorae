@@ -3,21 +3,31 @@
 //! - 엔진 상태가 바뀌면 `engine-state` 이벤트
 //! - 컨테이너·이미지가 바뀌면 `docker-changed` 이벤트(화면이 목록을 다시 읽는다)
 //! - 로그·사용량은 화면이 연 채널로 스트리밍한다(`logs_open`/`stats_open`, 닫으면 중단)
+//! - 트레이, 단일 인스턴스, 자동 시작, 첫 실행(배포판이 없을 때 위치를 고르는 화면)도 여기서 묶는다.
+//!
+//! 창 정책: 창은 필요할 때 만들고(`show_main_window`), 닫으면 파괴한다. 숨기기만 하면 WebView2 프로세스가
+//! 그대로 남아 메모리를 잡기 때문이다(측정은 docs/ui.md). 마지막 창이 닫혀도 트레이 설정이 켜져 있으면 앱은 계속 돈다.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
+use tauri_plugin_dialog::DialogExt;
 
+use crate::autostart;
 use crate::config::{self, Config};
+use crate::drives;
 use crate::docker::client::{DockerApi, EngineVersion};
 use crate::docker::model::{format_size, ContainerDetail, ContainerRow, ImageRow, LogLine, StatsView};
 use crate::docker::watch::ChangeFeed;
-use crate::engine::{Engine, EngineConfig, EngineState};
+use crate::engine::{self, Engine, EngineConfig, EngineState};
 
 pub struct AppState {
     engine: Arc<Engine>,
@@ -26,6 +36,8 @@ pub struct AppState {
     streams: Mutex<HashMap<u64, tauri::async_runtime::JoinHandle<()>>>,
     next_stream: AtomicU64,
     exiting: AtomicBool,
+    /// 첫 실행 판정 결과. None이면 아직 확인 중. Some(true)면 배포판이 없어 위치 선택 화면이 필요하다.
+    setup: tokio::sync::watch::Sender<Option<bool>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +91,32 @@ pub struct ImageList {
 #[derive(Debug, Clone, Serialize)]
 pub struct Settings {
     pub theme: String,
+    pub autostart: bool,
+    pub tray_on_close: bool,
+    /// 엔진 데이터(배포판) 폴더. 배포판이 아직 없으면 설정된 다음 import 위치
+    pub data_dir: String,
+    /// VHD 크기(바이트). 배포판이 없으면 None
+    pub data_size: Option<u64>,
+    /// data_dir이 있는 드라이브의 여유 공간
+    pub data_free: Option<u64>,
+    /// data_dir이 Windows가 설치된 드라이브에 있는지
+    pub data_on_system_drive: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DriveDto {
+    /// "D:"
+    pub letter: String,
+    /// 이 드라이브에서 쓸 기본 폴더
+    pub path: String,
+    pub free: u64,
+    pub system: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CleanResult {
+    pub before: u64,
+    pub after: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -104,6 +142,16 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         tracing::error!(error = %e, "설정 파일을 읽지 못해 기본값을 씁니다");
         Config::default()
     });
+    // 자동 시작을 켜 둔 상태에서 설치 폴더가 바뀌었으면 Run 키의 경로를 맞춘다.
+    if cfg.autostart {
+        if let Ok(exe) = std::env::current_exe() {
+            if autostart::registered_in(autostart::VALUE_NAME).as_deref() != Some(&autostart::command_line(&exe)) {
+                if let Err(e) = autostart::set_enabled(true) {
+                    tracing::warn!(error = %e, "자동 시작 경로를 갱신하지 못했습니다");
+                }
+            }
+        }
+    }
     let engine_cfg = EngineConfig::from_config(&cfg);
     // Engine과 ChangeFeed는 tokio 런타임 안에서 만들어야 한다.
     let state = tauri::async_runtime::block_on(async move {
@@ -116,19 +164,23 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             streams: Mutex::new(HashMap::new()),
             next_stream: AtomicU64::new(1),
             exiting: AtomicBool::new(false),
+            setup: tokio::sync::watch::channel(None).0,
         }
     });
     let engine = state.engine.clone();
     let mut changes = state.feed.subscribe();
     app.manage(state);
 
-    // 엔진 상태 → 화면
+    let tray = build_tray(app)?;
+
+    // 엔진 상태 → 화면, 트레이
     let h = app.clone();
     let e = engine.clone();
     let mut rx = engine.subscribe();
     tauri::async_runtime::spawn(async move {
         loop {
             let dto = engine_dto(&rx.borrow_and_update(), e.config().port);
+            tray.update(&dto);
             let _ = h.emit("engine-state", dto);
             if rx.changed().await.is_err() {
                 break;
@@ -144,16 +196,134 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // 앱을 열면 엔진을 바로 시작한다(실패는 상태로 화면에 나온다).
+    // 로그인 자동 시작(--background)이면 창 없이 트레이로만 뜬다.
+    let background = std::env::args().any(|a| a == autostart::BACKGROUND_ARG);
+    if !background {
+        show_main_window(app);
+    }
+
+    // 첫 실행(배포판 없음)이면 위치를 고르는 화면을 띄우고 기다린다. 아니면 엔진을 바로 시작한다.
+    // WSL 자체가 없거나 오류면 첫 실행으로 보지 않고 start()가 오류 패널을 만들게 한다.
+    let h = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = engine.start().await;
+        let needs = engine::wsl::check_available().await.is_ok() && matches!(engine::wsl::distro_exists().await, Ok(false));
+        if let Some(st) = h.try_state::<AppState>() {
+            st.setup.send_replace(Some(needs));
+        }
+        if needs {
+            tracing::info!("첫 실행: 데이터 위치 선택 대기");
+            show_main_window(&h); // --background여도 사용자가 골라야 하므로 창을 연다
+        } else {
+            let _ = engine.start().await;
+        }
     });
     Ok(())
 }
 
-/// 앱을 끝내기 전에 엔진을 정상 종료한다(컨테이너 정지, dockerd 종료). 두 번째 호출은 무시한다.
-pub fn on_exit_requested(app: &AppHandle, api: &tauri::ExitRequestApi) {
+// ---------------------------------------------------------------------------
+// 창과 트레이
+
+/// 메인 창을 보여 준다. 없으면(닫아서 파괴했으면) 설정(tauri.conf.json)대로 새로 만든다.
+pub fn show_main_window(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = h.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            return;
+        }
+        let Some(cfg) = h.config().app.windows.first().cloned() else { return };
+        match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
+            Ok(w) => {
+                let _ = w.set_focus();
+            }
+            Err(e) => tracing::error!(error = %e, "창을 만들지 못했습니다"),
+        }
+    });
+}
+
+/// 트레이 메뉴의 항목들. 엔진 상태가 바뀔 때마다 `update`로 문구를 맞춘다.
+struct TrayHandle {
+    app: AppHandle,
+    toggle: MenuItem<Wry>,
+}
+
+impl TrayHandle {
+    fn update(&self, dto: &EngineDto) {
+        let (text, enabled) = match dto.kind {
+            "running" => ("엔진 중지", true),
+            "stopped" | "error" => ("엔진 시작", true),
+            _ => ("처리 중…", false),
+        };
+        let _ = self.toggle.set_text(text);
+        let _ = self.toggle.set_enabled(enabled);
+        if let Some(t) = self.app.tray_by_id("main") {
+            let _ = t.set_tooltip(Some(format!("Gorae — {}", tray_status(dto))));
+        }
+    }
+}
+
+fn tray_status(dto: &EngineDto) -> String {
+    match dto.kind {
+        "running" => "엔진 실행 중".into(),
+        "stopped" => "엔진 중지됨".into(),
+        "error" => "엔진 오류".into(),
+        _ if !dto.progress.is_empty() => dto.progress.clone(),
+        _ => "처리 중".into(),
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<TrayHandle> {
+    let open = MenuItem::with_id(app, "open", "Gorae 열기", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "처리 중…", false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &toggle, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut b = TrayIconBuilder::with_id("main")
+        .tooltip("Gorae")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "open" => show_main_window(app),
+            "toggle" => {
+                let h = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let Some(st) = h.try_state::<AppState>() else { return };
+                    match st.engine.state() {
+                        EngineState::Running => {
+                            let _ = st.engine.stop().await;
+                        }
+                        EngineState::Stopped | EngineState::Error(_) => {
+                            let _ = st.engine.start().await;
+                        }
+                        _ => {}
+                    }
+                });
+            }
+            "quit" => app.exit(0), // ExitRequested → on_exit_requested가 엔진을 정상 종료한 뒤 끝낸다
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(TrayHandle { app: app.clone(), toggle })
+}
+
+/// 앱 종료 요청 처리. `code`가 None이면 마지막 창이 닫힌 것이고, Some이면 `exit()` 호출이다.
+/// - 창만 닫힌 경우: 트레이 유지 설정이면 앱을 계속 둔다.
+/// - 그 밖에는 엔진을 정상 종료(컨테이너 정지, dockerd 종료)한 뒤 끝낸다. 두 번째 호출은 무시한다.
+pub fn on_exit_requested(app: &AppHandle, api: &tauri::ExitRequestApi, code: Option<i32>) {
     let Some(state) = app.try_state::<AppState>() else { return };
+    if code.is_none() && !state.exiting.load(Ordering::SeqCst) && state.config.lock().unwrap().tray_on_close {
+        api.prevent_exit();
+        return;
+    }
     if state.exiting.swap(true, Ordering::SeqCst) {
         return; // 이미 종료 중
     }
@@ -307,9 +477,31 @@ pub fn stream_close(state: State<'_, AppState>, stream: u64) {
     }
 }
 
+fn settings_of(state: &AppState) -> Settings {
+    let cfg = state.config.lock().unwrap().clone();
+    let dir = state.engine.data_dir();
+    let sys = drives::fixed_drives().into_iter().find(|d| d.system).map(|d| d.letter);
+    let on_system = dir.to_string_lossy().get(..2).is_some_and(|p| Some(p.to_ascii_uppercase()) == sys);
+    Settings {
+        theme: cfg.theme,
+        autostart: cfg.autostart,
+        tray_on_close: cfg.tray_on_close,
+        data_dir: dir.display().to_string(),
+        data_size: state.engine.data_size(),
+        data_free: engine::free_space(&dir),
+        data_on_system_drive: on_system,
+    }
+}
+
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Settings {
-    Settings { theme: state.config.lock().unwrap().theme.clone() }
+    settings_of(&state)
+}
+
+fn save_config(state: &AppState, f: impl FnOnce(&mut Config)) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    f(&mut cfg);
+    cfg.save(&config::paths::config_file())
 }
 
 #[tauri::command]
@@ -317,7 +509,104 @@ pub fn set_theme(state: State<'_, AppState>, theme: String) -> Result<(), String
     if theme != "dark" && theme != "light" {
         return Err(format!("알 수 없는 테마: {theme}"));
     }
-    let mut cfg = state.config.lock().unwrap();
-    cfg.theme = theme;
-    cfg.save(&config::paths::config_file())
+    save_config(&state, |c| c.theme = theme)
+}
+
+#[tauri::command]
+pub fn set_autostart(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    autostart::set_enabled(on)?; // 레지스트리 쓰기가 실패하면 설정도 바꾸지 않는다
+    save_config(&state, |c| c.autostart = on)
+}
+
+#[tauri::command]
+pub fn set_tray_on_close(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    save_config(&state, |c| c.tray_on_close = on)
+}
+
+// ---------------------------------------------------------------------------
+// 데이터 위치, 디스크 정리, 초기화, 첫 실행
+
+#[tauri::command]
+pub fn list_drives() -> Vec<DriveDto> {
+    drives::fixed_drives()
+        .into_iter()
+        .map(|d| DriveDto { path: drives::default_path_on(&d).display().to_string(), letter: d.letter, free: d.free, system: d.system })
+        .collect()
+}
+
+/// 폴더 선택 대화상자. 취소하면 None.
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle) -> Option<String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder()).await.ok()??;
+    picked.into_path().ok().map(|p| p.display().to_string())
+}
+
+/// 엔진 데이터를 다른 폴더로 옮기고 엔진을 다시 시작한다.
+/// 폴더 검증을 먼저 해서, 잘못된 폴더면 엔진을 멈추지 않고 돌려보낸다.
+#[tauri::command]
+pub async fn move_data(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let engine = state.engine.clone();
+    let new_dir = PathBuf::from(path);
+    engine::validate_new_data_dir(&engine.data_dir(), &new_dir, engine.data_size().unwrap_or(0), engine::free_space(&new_dir))
+        .map_err(|e| e.to_string())?;
+    let was_running = engine.state().is_running();
+    if was_running {
+        engine.stop().await.map_err(|e| e.to_string())?;
+    }
+    let moved = engine.move_data(&new_dir).await;
+    let result = match moved {
+        Ok(dir) => save_config(&state, |c| c.data_dir = Some(dir.clone())).map(|_| dir.display().to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    if was_running && result.is_ok() {
+        let _ = engine.start().await; // 실패는 엔진 상태(오류 패널)로 나온다
+    }
+    result
+}
+
+/// 디스크 정리(fstrim → 중지 → compact → 재시작). 정리 전후 VHD 크기를 돌려준다.
+#[tauri::command]
+pub async fn clean_disk(state: State<'_, AppState>) -> Result<CleanResult, String> {
+    let (before, after) = state.engine.clean_disk().await.map_err(|e| e.to_string())?;
+    Ok(CleanResult { before, after })
+}
+
+/// 배포판을 지우고 새로 만든다. 이미지·컨테이너·볼륨이 모두 사라지므로 화면이 두 번 확인한 뒤에만 부른다.
+#[tauri::command]
+pub async fn reset_engine(state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.reset().await.map_err(|e| e.to_string())
+}
+
+/// 첫 실행 화면의 "취소": 앱을 끝낸다(엔진이 없으므로 바로 끝난다).
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn open_log_dir() -> Result<(), String> {
+    let dir = config::paths::log_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer.exe").arg(&dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 첫 실행이면 true(배포판이 없어서 위치를 먼저 골라야 한다). 판정이 끝날 때까지 기다린다.
+#[tauri::command]
+pub async fn get_setup(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut rx = state.setup.subscribe();
+    let v = rx.wait_for(|v| v.is_some()).await.map_err(|e| e.to_string())?;
+    Ok(v.unwrap_or(false))
+}
+
+/// 첫 실행 설치: 고른 위치를 저장하고 엔진을 시작한다(시작 중 배포판이 그 위치에 만들어진다).
+#[tauri::command]
+pub async fn setup_install(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let engine = state.engine.clone();
+    let dir = engine.move_data(&PathBuf::from(path)).await.map_err(|e| e.to_string())?;
+    save_config(&state, |c| c.data_dir = Some(dir))?;
+    state.setup.send_replace(Some(false));
+    tauri::async_runtime::spawn(async move {
+        let _ = engine.start().await;
+    });
+    Ok(())
 }

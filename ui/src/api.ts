@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  ContainerDetail, ContainerRow, Engine, ImageList, LogEvent, Overview, Settings, StatsEvent,
+  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, ImageList, LogEvent, Overview, Settings, StatsEvent,
 } from "./types";
 
 export const api = {
@@ -16,6 +16,17 @@ export const api = {
     invoke<void>("container_action", { id, action }),
   getSettings: () => invoke<Settings>("get_settings"),
   setTheme: (theme: "dark" | "light") => invoke<void>("set_theme", { theme }),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
+  setTrayOnClose: (on: boolean) => invoke<void>("set_tray_on_close", { on }),
+  listDrives: () => invoke<Drive[]>("list_drives"),
+  pickFolder: () => invoke<string | null>("pick_folder"),
+  moveData: (path: string) => invoke<string>("move_data", { path }),
+  cleanDisk: () => invoke<CleanResult>("clean_disk"),
+  resetEngine: () => invoke<void>("reset_engine"),
+  openLogDir: () => invoke<void>("open_log_dir"),
+  getSetup: () => invoke<boolean>("get_setup"),
+  setupInstall: (path: string) => invoke<void>("setup_install", { path }),
+  quitApp: () => invoke<void>("quit_app"),
   streamClose: (stream: number) => invoke<void>("stream_close", { stream }),
 };
 

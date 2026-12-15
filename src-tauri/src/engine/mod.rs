@@ -291,6 +291,7 @@ impl Engine {
         self.set_state(EngineState::Maintenance("엔진 데이터 이동 중"));
         let result = async {
             wsl::terminate().await?;
+            wsl::wait_vhd_released(&cur.join("ext4.vhdx"), Duration::from_secs(120)).await?;
             wsl::move_distro(new_dir).await
         }
         .await;
@@ -306,6 +307,26 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    /// 배포판 초기화: 중지 → `wsl --unregister`(이미지·컨테이너·볼륨 전부 삭제) → 새로 import해서 시작.
+    pub async fn reset(self: &Arc<Self>) -> Result<(), EngineError> {
+        {
+            let mut op = self.op.lock().await;
+            if op.is_some() {
+                self.stop_locked(&mut op).await?;
+            } else {
+                wsl::terminate().await?;
+            }
+            self.set_state(EngineState::Maintenance("배포판 초기화 중"));
+            if let Err(e) = wsl::unregister().await {
+                self.set_state(EngineState::Error(e.clone()));
+                return Err(e);
+            }
+            tracing::warn!("배포판을 초기화했습니다");
+            self.set_state(EngineState::Stopped);
+        }
+        self.start().await
     }
 
     /// 디스크 정리: 지운 이미지의 공간을 VHD에서 돌려받는다.

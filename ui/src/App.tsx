@@ -3,6 +3,7 @@ import { ContainersPage } from "./pages/ContainersPage";
 import { DetailPage } from "./pages/DetailPage";
 import { ImagesPage } from "./pages/ImagesPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SetupPage } from "./pages/SetupPage";
 import { StoreProvider, useStore } from "./store";
 
 function Routes() {
@@ -15,15 +16,24 @@ function Routes() {
   }
 }
 
+function Shell() {
+  const { setup } = useStore();
+  if (setup === null) return null; // 첫 실행 판정 중(수백 ms)
+  if (setup) return <div className="h-full overflow-y-auto"><SetupPage /></div>;
+  return (
+    <div className="flex h-full min-w-[900px]">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <Routes />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <StoreProvider>
-      <div className="flex h-full min-w-[900px]">
-        <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <Routes />
-        </div>
-      </div>
+      <Shell />
     </StoreProvider>
   );
 }

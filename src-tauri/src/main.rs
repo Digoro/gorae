@@ -8,6 +8,9 @@ fn main() {
     let _log_guard = logging::init(&config::paths::log_dir());
 
     let result = tauri::Builder::default()
+        // 두 번째 실행은 이미 떠 있는 Gorae의 창을 앞으로 가져오고 끝낸다. 가장 먼저 등록해야 한다.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| app::show_main_window(app)))
+        .plugin(tauri_plugin_dialog::init())
         .setup(|tauri_app| app::setup(tauri_app.handle()))
         .invoke_handler(tauri::generate_handler![
             app::get_engine,
@@ -23,6 +26,17 @@ fn main() {
             app::stream_close,
             app::get_settings,
             app::set_theme,
+            app::set_autostart,
+            app::set_tray_on_close,
+            app::list_drives,
+            app::pick_folder,
+            app::move_data,
+            app::clean_disk,
+            app::reset_engine,
+            app::open_log_dir,
+            app::quit_app,
+            app::get_setup,
+            app::setup_install,
         ])
         .build(tauri::generate_context!());
     let tauri_app = match result {
@@ -34,8 +48,8 @@ fn main() {
         }
     };
     tauri_app.run(|handle, event| {
-        if let tauri::RunEvent::ExitRequested { api, .. } = event {
-            app::on_exit_requested(handle, &api);
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            app::on_exit_requested(handle, &api, code);
         }
     });
 }

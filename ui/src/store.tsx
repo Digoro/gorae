@@ -25,6 +25,9 @@ interface Store {
   stopEngine: () => Promise<void>;
   restartEngine: () => Promise<void>;
   engineBusy: boolean;
+  /** 첫 실행(배포판 없음)이라 위치 선택이 필요한지. null이면 확인 중 */
+  setup: boolean | null;
+  finishSetup: () => void;
 }
 
 const EMPTY_IMAGES: ImageList = { rows: [], total_size: 0, total_label: "0 B" };
@@ -50,6 +53,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("dark");
   const [revision, setRevision] = useState(0);
   const [restarting, setRestarting] = useState(false);
+  const [setup, setSetup] = useState<boolean | null>(null);
   const running = engine.kind === "running";
   const runningRef = useRef(running);
   runningRef.current = running;
@@ -85,10 +89,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let alive = true;
     const unlisten: Array<() => void> = [];
     (async () => {
-      const [e, s] = await Promise.all([api.getEngine(), api.getSettings()]);
+      const [e, s, needSetup] = await Promise.all([api.getEngine(), api.getSettings(), api.getSetup()]);
       if (!alive) return;
       setEngine(e);
       setThemeState(s.theme);
+      setSetup(needSetup);
       unlisten.push(await on<Engine>("engine-state", (p) => setEngine(p)));
       unlisten.push(await on<void>("docker-changed", () => {
         setRevision((n) => n + 1);
@@ -136,15 +141,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const finishSetup = useCallback(() => setSetup(false), []);
+
   const engineBusy = restarting || engine.kind === "starting" || engine.kind === "stopping" || engine.kind === "maintenance";
 
   const value = useMemo<Store>(
     () => ({
       engine, containers, images, overview, loading, listError, route, go, query, setQuery, theme, setTheme,
-      revision, startEngine, stopEngine, restartEngine, engineBusy,
+      revision, startEngine, stopEngine, restartEngine, engineBusy, setup, finishSetup,
     }),
     [engine, containers, images, overview, loading, listError, route, go, query, theme, setTheme, revision,
-     startEngine, stopEngine, restartEngine, engineBusy],
+     startEngine, stopEngine, restartEngine, engineBusy, setup, finishSetup],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

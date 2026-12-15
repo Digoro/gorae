@@ -17,3 +17,14 @@ export function formatPercent(p: number): string {
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
+
+/** 경로가 속한 드라이브를 목록에서 찾는다("D:\..." → "D:"). 대소문자 무시. */
+export function driveOf<T extends { letter: string }>(path: string, drives: T[]): T | undefined {
+  const l = path.slice(0, 2).toUpperCase();
+  return drives.find((d) => d.letter.toUpperCase() === l);
+}
+
+export function samePath(a: string, b: string): boolean {
+  const n = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  return n(a) === n(b);
+}

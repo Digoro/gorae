@@ -48,6 +48,8 @@ Stopped/Error ─move_data()/clean_disk()─▶ Maintenance ─▶ Stopped (clea
 
 ## 데이터 위치와 디스크 정리
 
+> 위치 이동은 `wsl -t` 뒤 VM이 VHD를 놓을 때까지 기다린다(`wsl::wait_vhd_released`, 실측은 docs/ui.md 5단계). `Engine::reset()`은 `wsl --unregister` 후 새로 import한다.
+
 - 실제 위치는 WSL 등록 정보(`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\{GUID}\BasePath`, `\\?\` 접두사 제거)를 기준으로 한다.
 - `move_data(new_dir)`: 엔진이 꺼져 있어야 한다. 대상은 절대 경로, 현재 폴더와 다르고 그 안쪽이 아니며, 비어 있거나 없는 폴더,
   여유 공간이 VHD 크기의 110% 이상이어야 한다. `wsl -t` → `wsl --manage gorae --move`. 설정 저장은 호출자가 한다.

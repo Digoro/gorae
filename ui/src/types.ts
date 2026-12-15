@@ -35,7 +35,12 @@ export interface EngineError { title: string; hint: string; detail: string }
 export interface Engine { kind: EngineKind; progress: string; error: EngineError | null; port: number }
 
 export interface Overview { engine_version: string; memory_bytes: number | null; app_version: string; log_dir: string }
-export interface Settings { theme: "dark" | "light" }
+export interface Settings {
+  theme: "dark" | "light"; autostart: boolean; tray_on_close: boolean;
+  data_dir: string; data_size: number | null; data_free: number | null; data_on_system_drive: boolean;
+}
+export interface Drive { letter: string; path: string; free: number; system: boolean }
+export interface CleanResult { before: number; after: number }
 
 export type Route =
   | { name: "containers" }

@@ -1,6 +1,6 @@
 //! 설정 로드/저장. 위치: %APPDATA%\gorae\config.toml
 //!
-//! 지금은 엔진에 필요한 항목만 있다. 자동 시작, 프록시, CA 등은 5·6단계에서 추가한다.
+//! 엔진, 화면, 트레이/자동 시작 항목이 있다. 프록시, CA 등은 6단계에서 추가한다.
 
 use std::path::{Path, PathBuf};
 
@@ -17,11 +17,15 @@ pub struct Config {
     pub data_dir: Option<PathBuf>,
     /// 화면 테마. "dark" 또는 "light".
     pub theme: String,
+    /// Windows 로그인 때 트레이로 자동 실행. 실제 등록은 레지스트리 Run 키(autostart.rs)가 하고, 이 값은 사용자의 선택을 기억한다.
+    pub autostart: bool,
+    /// 창을 닫아도 트레이에서 계속 실행. 끄면 창을 닫을 때 엔진도 종료하고 앱을 끝낸다.
+    pub tray_on_close: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { engine_port: DEFAULT_ENGINE_PORT, data_dir: None, theme: "dark".to_string() }
+        Self { engine_port: DEFAULT_ENGINE_PORT, data_dir: None, theme: "dark".to_string(), autostart: false, tray_on_close: true }
     }
 }
 
@@ -105,7 +109,7 @@ mod tests {
     fn roundtrip_with_korean_path() {
         let dir = std::env::temp_dir().join(format!("gorae-config-test-{}", std::process::id()));
         let path = dir.join("config.toml");
-        let c = Config { engine_port: 2376, data_dir: Some(PathBuf::from(r"D:\고래\wsl")), theme: "light".to_string() };
+        let c = Config { engine_port: 2376, data_dir: Some(PathBuf::from(r"D:\고래\wsl")), theme: "light".to_string(), autostart: true, tray_on_close: false };
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
         std::fs::remove_dir_all(&dir).unwrap();
