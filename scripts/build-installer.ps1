@@ -46,6 +46,11 @@ if (-not (Test-Path $rootfs)) { throw "gorae-rootfs.tar 가 없습니다. 먼저
 $cli = Join-Path $Repo 'dist\cli'
 if (-not (Test-Path (Join-Path $cli 'docker.exe'))) { throw 'dist\cli\docker.exe 가 없습니다' }
 
+# 3-1) 라이선스 전문과 소스 제공 안내문
+& (Join-Path $PSScriptRoot 'fetch-licenses.ps1')
+$licenses = Join-Path $Repo 'dist\licenses'
+if (-not (Test-Path (Join-Path $licenses 'SOURCE.txt'))) { throw 'dist\licenses\SOURCE.txt 가 없습니다' }
+
 # 4) WebView2 설치기
 $wv2 = $null
 if (-not $NoWebView2) {
@@ -77,6 +82,7 @@ $defs = @(
     "/DSourceExe=$exe",
     "/DRootfsTar=$rootfs",
     "/DCliDir=$cli",
+    "/DLicensesDir=$licenses",
     "/DThirdParty=$(Join-Path $Repo 'docs\THIRD_PARTY.md')",
     "/DIconFile=$(Join-Path $Repo 'src-tauri\icons\icon.ico')",
     "/DOutDir=$OutDir"

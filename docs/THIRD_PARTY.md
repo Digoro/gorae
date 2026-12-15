@@ -48,8 +48,7 @@ Gorae가 내려받아 쓰는 외부 바이너리는 모두 버전을 고정하�
 | zlib | 1.4-r0 | Zlib |
 
 GPL/LGPL 패키지의 소스는 Alpine aports(https://gitlab.alpinelinux.org/alpine/aports, `3.25-stable` 브랜치)의
-빌드 레시피와 각 업스트림 소스 아카이브로 얻을 수 있다. 각 패키지의 라이선스 파일은 배포판 안 `/usr/share/licenses`가
-아니라 Alpine 저장소의 `*-doc` 패키지에 있으므로, 설치 폴더에 넣을 라이선스 고지는 7단계 인스톨러 작업에서 정리한다.
+빌드 레시피와 각 업스트림 소스 아카이브로 얻을 수 있다. 배포판 안에는 라이선스 파일이 없다(확인: `/usr/share/licenses` 없음). 그래서 설치 폴더의 `licenses\`에 별도로 넣는다(아래 "라이선스 전문").
 
 ## Windows용 docker CLI / buildx / compose
 
@@ -71,3 +70,12 @@ docker CLI 압축 파일의 `dockerd.exe`, `containerd-shim-runhcs-v1.exe`는 Wi
 |---|---|---|---|---|---|
 | Inno Setup | 7.1.1 | Inno Setup License | `scripts/install-innosetup.ps1`이 받아 `tools\innosetup`(gitignore)에 설치 | `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` | 서명자 CN=Pyrsys B.V. 도 확인. 빌드 도구이며 설치 파일에는 들어가지 않음 |
 | WebView2 Runtime 독립 설치기 (선택 동봉) | 1.3.327.23 | Microsoft 소프트웨어 사용 조건 | https://go.microsoft.com/fwlink/p/?LinkId=2124701 (`MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, 295,406,344 바이트) | `00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb` | 서명자 Microsoft Corporation 확인. 항상 최신을 가리키는 링크라 Microsoft가 갱신하면 해시가 달라지고, `build-installer.ps1`이 중단하며 안내한다 |
+
+## 라이선스 전문과 소스 제공 안내 (`licenses\`)
+
+`scripts/fetch-licenses.ps1`이 `dist\licenses`에 모으고 설치기가 `{app}\licenses`로 설치한다(`build-installer.ps1`이 자동 호출). 해시는 처음 받을 때(2026-12-15) 고정했다.
+
+- 프로젝트별 `LICENSE`/`NOTICE`: moby(docker-v29.10.2), docker/cli(v29.10.2), buildx(v0.39.1), compose(v5.8.1), containerd(v2.4.3), runc(v1.6.0), tini(v0.19.0), musl(v1.2.6, kraj/musl 미러의 `COPYRIGHT`), busybox(1.38.0 소스 압축 파일의 `LICENSE`).
+- 일반 라이선스 문서(`SPDX-*.txt`, SPDX 라이선스 목록의 `main` 브랜치 텍스트): Apache-2.0, GPL-2.0-only, LGPL-2.1-only, LGPL-3.0-only, MPL-2.0, MIT, Zlib, BSD-2-Clause, GCC-exception-3.1.
+- `SOURCE.txt`: GPL/LGPL 패키지의 소스를 받을 수 있는 위치(Alpine aports 3.25-stable, 업스트림)와, 빌드 때 `gorae-rootfs.manifest.txt`에서 읽은 실제 패키지 목록. **소스 파일 자체는 동봉하지 않고 위치만 안내한다(결정, 2026-12-15).**
+- 한계: 패키지별 `LICENSE`를 모두 따로 받은 것은 아니다. iptables, libnftnl, libmnl, libseccomp, apk-tools, pigz, openssl, ca-certificates, libpathrs 등은 일반 라이선스 문서로 갈음했다(저작권 표기 줄은 포함되지 않음). `gorae.exe`가 정적으로 포함한 Rust 크레이트·npm 패키지와 `gorae-relay`의 Rust 표준 라이브러리의 라이선스 고지는 아직 만들지 않았다.

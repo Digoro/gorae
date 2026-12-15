@@ -3,7 +3,7 @@
 ;   (선택) /DWebView2Exe=...  WebView2 런타임 오프라인 설치기. 주면 런타임이 없는 PC에서 설치 중에 설치한다.
 ;
 ; 사용자 단위 설치(관리자 권한 불필요). 설치 폴더 구성
-;   {app}\gorae.exe, gorae-rootfs.tar, THIRD_PARTY.md, bin\docker.exe, bin\cli-plugins\*
+;   {app}\gorae.exe, gorae-rootfs.tar, THIRD_PARTY.md, licenses\*, bin\docker.exe, bin\cli-plugins\*
 ; 설치 마지막에 `gorae.exe --setup ...`으로 데이터 위치·자동 시작·docker 연동을 적용한다(src-tauri/src/cli.rs).
 ; WSL2는 설치하지 않는다(안내만). 엔진 데이터(WSL 배포판)는 설치 폴더가 아니라 고른 위치에 첫 실행 때 만들어진다.
 
@@ -46,6 +46,7 @@ Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "gorae.exe"; Flags: ignoreve
 Source: "{#RootfsTar}"; DestDir: "{app}"; DestName: "gorae-rootfs.tar"; Flags: ignoreversion
 Source: "{#CliDir}\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#ThirdParty}"; DestDir: "{app}"; DestName: "THIRD_PARTY.md"; Flags: ignoreversion
+Source: "{#LicensesDir}\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 #ifdef WebView2Exe
 Source: "{#WebView2Exe}"; DestDir: "{tmp}"; Flags: dontcopy
 #endif
