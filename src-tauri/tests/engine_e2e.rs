@@ -153,3 +153,50 @@ async fn reset_recreates_distro() {
     assert!(http("/_ping").await.contains("OK"));
     engine.stop().await.unwrap();
 }
+
+/// 프록시는 dockerd의 환경 변수로, CA는 배포판의 신뢰 목록으로 들어가고, 설정을 비우면 사라진다.
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요"]
+async fn proxy_and_ca_are_applied_and_removed() {
+    use gorae::engine::network::Network;
+    let engine = Engine::new(test_config());
+
+    // 테스트용 인증서: 배포판에 이미 있는 공개 CA 하나를 PEM 파일로 꺼내 쓴다.
+    let bundle = gorae::engine::wsl::exec("/bin/cat", ["/etc/ssl/certs/ca-certificates.crt"]).await.unwrap().stdout;
+    let end = "-----END CERTIFICATE-----";
+    let pem = &bundle[..bundle.find(end).unwrap() + end.len()];
+    let dir = std::env::temp_dir().join(format!("gorae-ca-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca = dir.join("사내 CA.pem"); // 한글·공백 경로
+    std::fs::write(&ca, format!("{pem}\n")).unwrap();
+
+    engine.set_network(Network {
+        http_proxy: "http://127.0.0.1:3128".into(),
+        https_proxy: "http://127.0.0.1:3129".into(),
+        no_proxy: "localhost,10.0.0.0/8".into(),
+        ca_cert: Some(ca.clone()),
+    });
+    engine.start().await.expect("시작");
+    let info = http("/info").await;
+    assert!(info.contains("\"HttpProxy\":\"http://127.0.0.1:3128\""), "{info}");
+    assert!(info.contains("\"HttpsProxy\":\"http://127.0.0.1:3129\""), "{info}");
+    assert!(info.contains("\"NoProxy\":\"localhost,10.0.0.0/8\""), "{info}");
+    let ls = gorae::engine::wsl::exec("/bin/ls", ["/etc/ssl/certs"]).await.unwrap().stdout;
+    assert!(ls.contains("gorae-ca.pem"), "{ls}");
+    engine.stop().await.unwrap();
+
+    // 설정을 비우면 프록시도 CA도 없어진다.
+    engine.set_network(Network::default());
+    engine.start().await.expect("재시작");
+    let info = http("/info").await;
+    assert!(!info.contains("127.0.0.1:3128"), "{info}");
+    let ls = gorae::engine::wsl::exec("/bin/ls", ["/etc/ssl/certs"]).await.unwrap().stdout;
+    assert!(!ls.contains("gorae-ca.pem"), "{ls}");
+    engine.stop().await.unwrap();
+
+    // 잘못된 인증서 경로면 시작이 오류로 끝난다.
+    engine.set_network(Network { ca_cert: Some(dir.join("없음.pem")), ..Default::default() });
+    let err = engine.start().await.unwrap_err();
+    assert!(err.to_string().contains("읽을 수 없습니다"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

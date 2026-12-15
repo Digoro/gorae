@@ -15,6 +15,7 @@ export function SetupPage() {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [integration, setIntegration] = useState(true);
 
   useEffect(() => {
     api.listDrives().then((d) => {
@@ -34,7 +35,7 @@ export function SetupPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.setupInstall(path);
+      await api.setupInstall(path, integration);
       finishSetup();
     } catch (e) {
       setError(errorText(e));
@@ -76,6 +77,13 @@ export function SetupPage() {
         ) : current ? (
           <Alert tone="ok">여유 공간이 충분합니다.</Alert>
         ) : null}
+        <label className="flex items-start gap-2.5 text-[13px]">
+          <input type="checkbox" checked={integration} onChange={(e) => setIntegration(e.target.checked)} disabled={busy} className="mt-1" />
+          <span>
+            터미널에서 docker 명령 사용 (권장)
+            <span className="hint block">사용자 환경 변수 DOCKER_HOST와 PATH, docker context를 설정합니다. 설정에서 언제든 끌 수 있습니다.</span>
+          </span>
+        </label>
         {error && <Alert tone="bad">{error}</Alert>}
         <div className="text-xs leading-relaxed" style={{ color: "var(--subtle)" }}>
           엔진 데이터는 선택한 위치에 <span className="mono">ext4.vhdx</span> 한 파일로 저장됩니다. 설치 후에도 설정에서 위치를 옮길 수 있고,

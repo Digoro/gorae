@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, ImageList, LogEvent, Overview, Settings, StatsEvent,
+  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, Integration, Network, ImageList, LogEvent, Overview, Settings, StatsEvent,
 } from "./types";
 
 export const api = {
@@ -25,7 +25,12 @@ export const api = {
   resetEngine: () => invoke<void>("reset_engine"),
   openLogDir: () => invoke<void>("open_log_dir"),
   getSetup: () => invoke<boolean>("get_setup"),
-  setupInstall: (path: string) => invoke<void>("setup_install", { path }),
+  setupInstall: (path: string, integration: boolean) => invoke<void>("setup_install", { path, integration }),
+  getIntegration: () => invoke<Integration>("get_integration"),
+  setIntegration: (on: boolean) => invoke<Integration>("set_integration", { on }),
+  getNetwork: () => invoke<Network>("get_network"),
+  setNetwork: (network: Network) => invoke<void>("set_network", { network }),
+  pickCaFile: () => invoke<string | null>("pick_ca_file"),
   quitApp: () => invoke<void>("quit_app"),
   streamClose: (stream: number) => invoke<void>("stream_close", { stream }),
 };

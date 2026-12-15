@@ -35,6 +35,11 @@ fn main() {
             app::reset_engine,
             app::open_log_dir,
             app::quit_app,
+            app::get_integration,
+            app::set_integration,
+            app::get_network,
+            app::set_network,
+            app::pick_ca_file,
             app::get_setup,
             app::setup_install,
         ])

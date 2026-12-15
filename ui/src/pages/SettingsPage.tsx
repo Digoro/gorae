@@ -3,6 +3,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { DriveChoice, driveNote, tooSmall } from "../components/DriveChoice";
 import { Header, PageTitle, enginePill } from "../components/Header";
+import { IntegrationSection } from "../components/IntegrationSection";
+import { NetworkSection } from "../components/NetworkSection";
+import { Section } from "../components/Section";
 import { Switch } from "../components/Switch";
 import { Alert, Pill } from "../components/ui";
 import { driveOf, errorText, formatSize, samePath } from "../format";
@@ -11,7 +14,7 @@ import type { CleanResult, Drive, Settings } from "../types";
 
 // 시안(Settings.dc.html) 구성. 시안과 다른 곳:
 // - "삭제한 공간 자동 회수" 스위치 대신 "디스크 정리" 버튼(스파스 VHD는 공간을 돌려주지 않음, docs/rootfs.md).
-// - "Docker 연동" 섹션은 6단계에서 추가한다.
+// - "Docker 연동"(6단계)과 사내망(프록시·CA) 섹션은 components/ 에 있다. 네트워크 섹션은 시안에 없는 추가 화면이다.
 export function SettingsPage() {
   const { engine, engineBusy, theme, setTheme, restartEngine, overview } = useStore();
   const pill = enginePill(engine.kind, engine.progress);
@@ -216,6 +219,9 @@ export function SettingsPage() {
           </div>
         </Section>
 
+        <IntegrationSection onError={setError} />
+        <NetworkSection onError={setError} />
+
         <Section title="정보">
           <div className="kv"><span className="k">Gorae 버전</span><span className="mono">{overview?.app_version ?? "0.1.0"}</span></div>
           <div className="kv"><span className="k">Docker Engine</span><span className="mono">{running && overview?.engine_version ? overview.engine_version : "—"}</span></div>
@@ -256,14 +262,5 @@ function Warn({ children }: { children: ReactNode }) {
       <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span>{children}</span>
     </div>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section>
-      <h2 className="sec">{title}</h2>
-      <div className="card px-[18px] py-1.5">{children}</div>
-    </section>
   );
 }

@@ -21,11 +21,29 @@ pub struct Config {
     pub autostart: bool,
     /// 창을 닫아도 트레이에서 계속 실행. 끄면 창을 닫을 때 엔진도 종료하고 앱을 끝낸다.
     pub tray_on_close: bool,
+    /// 터미널의 docker 명령 연동(DOCKER_HOST, PATH, context)을 켜 두었는지. 켜 두었으면 시작할 때 경로가 맞는지 확인한다.
+    pub docker_integration: bool,
+    /// 사내 프록시. 비우면 쓰지 않는다. 예: http://proxy.example.com:8080
+    pub http_proxy: String,
+    pub https_proxy: String,
+    pub no_proxy: String,
+    /// 사내 CA 인증서(PEM) 경로. dockerd가 이 인증서를 믿게 한다.
+    pub ca_cert: Option<PathBuf>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { engine_port: DEFAULT_ENGINE_PORT, data_dir: None, theme: "dark".to_string(), autostart: false, tray_on_close: true }
+        Self {
+            engine_port: DEFAULT_ENGINE_PORT,
+            data_dir: None,
+            theme: "dark".to_string(), autostart: false,
+            tray_on_close: true,
+            docker_integration: false,
+            http_proxy: String::new(),
+            https_proxy: String::new(),
+            no_proxy: String::new(),
+            ca_cert: None,
+        }
     }
 }
 
@@ -79,6 +97,28 @@ pub mod paths {
         env_dir("LOCALAPPDATA").join("gorae").join("wsl")
     }
 
+    /// %APPDATA%\gorae\integration.json (Docker 연동을 켜기 전 값)
+    pub fn integration_state() -> PathBuf {
+        env_dir("APPDATA").join("gorae").join("integration.json")
+    }
+
+    /// docker 설정 폴더. docker CLI와 같은 규칙: `DOCKER_CONFIG`, 없으면 `%USERPROFILE%\.docker`.
+    pub fn docker_config_dir() -> PathBuf {
+        if let Some(p) = std::env::var_os("DOCKER_CONFIG") {
+            return PathBuf::from(p);
+        }
+        env_dir("USERPROFILE").join(".docker")
+    }
+
+    /// 번들된 docker.exe가 있는 폴더(안에 `cli-plugins\`). 설치 폴더의 `bin\`.
+    /// 개발 중에는 `GORAE_CLI_DIR`(예: dist\cli)로 지정할 수 있다.
+    pub fn cli_dir() -> PathBuf {
+        if let Some(p) = std::env::var_os("GORAE_CLI_DIR") {
+            return PathBuf::from(p);
+        }
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("bin"))).unwrap_or_else(|| PathBuf::from("bin"))
+    }
+
     /// 배포판 rootfs. 설치 폴더(gorae.exe 옆)의 gorae-rootfs.tar.
     /// 개발 중에는 `GORAE_ROOTFS` 환경변수로 dist\gorae-rootfs.tar를 지정할 수 있다.
     pub fn rootfs() -> PathBuf {
@@ -109,7 +149,18 @@ mod tests {
     fn roundtrip_with_korean_path() {
         let dir = std::env::temp_dir().join(format!("gorae-config-test-{}", std::process::id()));
         let path = dir.join("config.toml");
-        let c = Config { engine_port: 2376, data_dir: Some(PathBuf::from(r"D:\고래\wsl")), theme: "light".to_string(), autostart: true, tray_on_close: false };
+        let c = Config {
+            engine_port: 2376,
+            data_dir: Some(PathBuf::from(r"D:\고래\wsl")),
+            theme: "light".to_string(),
+            autostart: true,
+            tray_on_close: false,
+            docker_integration: true,
+            http_proxy: "http://proxy.corp:3128".into(),
+            https_proxy: String::new(),
+            no_proxy: "localhost".into(),
+            ca_cert: Some(PathBuf::from(r"C:\certs\사내.pem")),
+        };
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), c);
         std::fs::remove_dir_all(&dir).unwrap();

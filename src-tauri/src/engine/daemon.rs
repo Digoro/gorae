@@ -60,9 +60,17 @@ pub struct Daemon {
 
 impl Daemon {
     /// dockerd를 띄운다. 로그는 `<log_dir>/dockerd.log`에 덧붙인다.
-    pub fn spawn(log_dir: &Path) -> Result<Self, EngineError> {
+    ///
+    /// `env`는 `KEY=VALUE` 목록(프록시). 있으면 `/usr/bin/env`를 앞세워 dockerd 프로세스의 환경 변수로 넘긴다.
+    pub fn spawn(log_dir: &Path, env: &[String]) -> Result<Self, EngineError> {
         let log_path = prepare_log(log_dir);
-        let mut child = wsl::command(wsl::exec_args(DOCKERD, DOCKERD_ARGS))
+        let args = if env.is_empty() {
+            wsl::exec_args(DOCKERD, DOCKERD_ARGS)
+        } else {
+            let rest = env.iter().map(String::as_str).chain([DOCKERD]).chain(DOCKERD_ARGS);
+            wsl::exec_args("/usr/bin/env", rest)
+        };
+        let mut child = wsl::command(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

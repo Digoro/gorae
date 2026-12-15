@@ -24,6 +24,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::autostart;
 use crate::config::{self, Config};
 use crate::drives;
+use crate::integration::{self, Env};
 use crate::docker::client::{DockerApi, EngineVersion};
 use crate::docker::model::{format_size, ContainerDetail, ContainerRow, ImageRow, LogLine, StatsView};
 use crate::docker::watch::ChangeFeed;
@@ -113,6 +114,16 @@ pub struct DriveDto {
     pub system: bool,
 }
 
+/// 프록시와 사내 CA 설정(화면에서 편집).
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct NetworkDto {
+    pub http_proxy: String,
+    pub https_proxy: String,
+    pub no_proxy: String,
+    /// PEM 인증서 경로. 비우면 쓰지 않는다
+    pub ca_cert: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CleanResult {
     pub before: u64,
@@ -172,6 +183,21 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(state);
 
     let tray = build_tray(app)?;
+
+    // Docker 연동을 켜 둔 상태에서 설치 폴더·포트가 바뀌었으면 시작할 때 맞춘다.
+    let want_integration = app.state::<AppState>().config.lock().unwrap().docker_integration;
+    if want_integration {
+        let port = engine.config().port;
+        tauri::async_runtime::spawn_blocking(move || {
+            let env = Env::system();
+            let st = integration::status(&env, port);
+            if st.cli_available && !st.enabled {
+                if let Err(e) = integration::enable(&env, port) {
+                    tracing::warn!(error = %e, "Docker 연동을 다시 맞추지 못했습니다");
+                }
+            }
+        });
+    }
 
     // 엔진 상태 → 화면, 트레이
     let h = app.clone();
@@ -600,13 +626,89 @@ pub async fn get_setup(state: State<'_, AppState>) -> Result<bool, String> {
 
 /// 첫 실행 설치: 고른 위치를 저장하고 엔진을 시작한다(시작 중 배포판이 그 위치에 만들어진다).
 #[tauri::command]
-pub async fn setup_install(state: State<'_, AppState>, path: String) -> Result<(), String> {
+pub async fn setup_install(state: State<'_, AppState>, path: String, integration: bool) -> Result<(), String> {
     let engine = state.engine.clone();
     let dir = engine.move_data(&PathBuf::from(path)).await.map_err(|e| e.to_string())?;
     save_config(&state, |c| c.data_dir = Some(dir))?;
+    // docker 명령 연동은 실패해도 설치를 막지 않는다(설정에서 다시 켤 수 있다).
+    if integration {
+        if let Err(e) = apply_integration(&state, true).await {
+            tracing::warn!(error = %e, "설치 중 Docker 연동 실패");
+        }
+    }
     state.setup.send_replace(Some(false));
     tauri::async_runtime::spawn(async move {
         let _ = engine.start().await;
     });
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Docker 연동, 프록시·CA
+
+#[tauri::command]
+pub async fn get_integration(state: State<'_, AppState>) -> Result<integration::Status, String> {
+    let port = state.engine.config().port;
+    tauri::async_runtime::spawn_blocking(move || integration::status(&Env::system(), port)).await.map_err(|e| e.to_string())
+}
+
+async fn apply_integration(state: &AppState, on: bool) -> Result<integration::Status, String> {
+    let port = state.engine.config().port;
+    let st = tauri::async_runtime::spawn_blocking(move || {
+        let env = Env::system();
+        if on { integration::enable(&env, port)? } else { integration::disable(&env)? }
+        Ok::<_, String>(integration::status(&env, port))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    save_config(state, |c| c.docker_integration = on)?;
+    Ok(st)
+}
+
+/// 터미널의 docker 명령 연동을 켜거나 끈다.
+#[tauri::command]
+pub async fn set_integration(state: State<'_, AppState>, on: bool) -> Result<integration::Status, String> {
+    apply_integration(&state, on).await
+}
+
+#[tauri::command]
+pub fn get_network(state: State<'_, AppState>) -> NetworkDto {
+    let c = state.config.lock().unwrap();
+    NetworkDto {
+        http_proxy: c.http_proxy.clone(),
+        https_proxy: c.https_proxy.clone(),
+        no_proxy: c.no_proxy.clone(),
+        ca_cert: c.ca_cert.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+    }
+}
+
+/// 프록시·CA를 검증하고 저장한다. 엔진에는 다음 시작부터 적용되므로 화면이 재시작을 안내한다.
+#[tauri::command]
+pub fn set_network(state: State<'_, AppState>, network: NetworkDto) -> Result<(), String> {
+    let net = engine::network::Network {
+        http_proxy: network.http_proxy.trim().to_string(),
+        https_proxy: network.https_proxy.trim().to_string(),
+        no_proxy: network.no_proxy.trim().to_string(),
+        ca_cert: Some(network.ca_cert.trim()).filter(|s| !s.is_empty()).map(PathBuf::from),
+    };
+    net.validate()?;
+    save_config(&state, |c| {
+        c.http_proxy = net.http_proxy.clone();
+        c.https_proxy = net.https_proxy.clone();
+        c.no_proxy = net.no_proxy.clone();
+        c.ca_cert = net.ca_cert.clone();
+    })?;
+    state.engine.set_network(net);
+    Ok(())
+}
+
+/// 인증서 파일 선택 대화상자. 취소하면 None.
+#[tauri::command]
+pub async fn pick_ca_file(app: AppHandle) -> Option<String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().add_filter("인증서 (PEM)", &["pem", "crt", "cer"]).blocking_pick_file()
+    })
+    .await
+    .ok()??;
+    picked.into_path().ok().map(|p| p.display().to_string())
 }

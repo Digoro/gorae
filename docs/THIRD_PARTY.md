@@ -53,4 +53,14 @@ GPL/LGPL 패키지의 소스는 Alpine aports(https://gitlab.alpinelinux.org/alp
 
 ## Windows용 docker CLI / buildx / compose
 
-6단계(`scripts/fetch-docker-cli.ps1`)에서 추가한다.
+`scripts/fetch-docker-cli.ps1`이 내려받아 `dist\cli`에 배치한다(`docker.exe`, `cli-plugins\docker-buildx.exe`, `cli-plugins\docker-compose.exe`).
+다운로드 파일은 `dist\cache\cli`에 보관하고, 체크섬이 다르면 파일을 지우고 중단한다(불일치 동작은 2026-12-15에 잘못된 값으로 실제 확인).
+
+| 구성 요소 | 버전 | 라이선스 | URL | SHA-256 | 체크섬 출처 |
+|---|---|---|---|---|---|
+| docker CLI | 29.10.2 (엔진과 같은 버전) | Apache-2.0 | https://download.docker.com/win/static/stable/x86_64/docker-29.10.2.zip (안의 `docker/docker.exe`만 사용) | `3438bfa948dbdc580c02d2f8679589a3ff18876192ee5ec999275b27a67b54bf` (zip) | Docker가 게시하지 않음. 공식 URL에서 받은 파일의 해시를 2026-12-15에 기록해 고정 |
+| docker buildx | v0.39.1 | Apache-2.0 | https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.windows-amd64.exe | `4a665d2c71f6f87a42313cb8847b8e834e2dfb1626a1b57fcdbaacf41a6c8387` | 릴리스의 `checksums.txt`에 Windows 실행 파일이 없어 위와 같은 방식으로 고정 |
+| docker compose | v5.8.1 | Apache-2.0 | https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-windows-x86_64.exe | `7a0e8c884521adfb5dbf7c6250f89172cd7f5cb68ce284c401cc3fe1a116f988` | 릴리스의 `docker-compose-windows-x86_64.exe.sha256`와 일치 |
+
+docker CLI 압축 파일의 `dockerd.exe`, `containerd-shim-runhcs-v1.exe`는 Windows 컨테이너용이라 쓰지 않는다.
+첫 번째·두 번째는 게시된 체크섬이 없어서 "처음 받을 때의 해시"를 고정한 것이다(변조 여부를 이 값으로 증명하지는 못하고, 이후에 값이 바뀌면 알아챌 수 있다).

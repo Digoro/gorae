@@ -40,6 +40,12 @@ export interface Settings {
   data_dir: string; data_size: number | null; data_free: number | null; data_on_system_drive: boolean;
 }
 export interface Drive { letter: string; path: string; free: number; system: boolean }
+export interface Integration {
+  cli_available: boolean; cli_dir: string;
+  docker_host: boolean; docker_host_value: string; path: boolean; context: boolean; plugins: boolean;
+  backup: boolean; enabled: boolean;
+}
+export interface Network { http_proxy: string; https_proxy: string; no_proxy: string; ca_cert: string }
 export interface CleanResult { before: number; after: number }
 
 export type Route =

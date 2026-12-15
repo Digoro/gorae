@@ -8,4 +8,6 @@ pub mod config;
 pub mod docker;
 pub mod drives;
 pub mod engine;
+pub mod integration;
 pub mod logging;
+pub mod registry;

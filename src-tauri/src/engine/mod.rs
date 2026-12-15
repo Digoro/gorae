@@ -9,6 +9,7 @@
 pub mod daemon;
 pub mod decode;
 pub mod error;
+pub mod network;
 pub mod ping;
 pub mod relay;
 pub mod wsl;
@@ -72,6 +73,8 @@ pub struct EngineConfig {
     /// dockerd가 `/_ping`에 응답할 때까지 기다리는 시간
     pub start_timeout: Duration,
     pub pool: PoolOptions,
+    /// 프록시와 사내 CA. dockerd를 시작할 때 적용한다.
+    pub network: network::Network,
 }
 
 impl EngineConfig {
@@ -83,6 +86,12 @@ impl EngineConfig {
             log_dir: crate::config::paths::log_dir(),
             start_timeout: Duration::from_secs(60),
             pool: PoolOptions::default(),
+            network: network::Network {
+                http_proxy: cfg.http_proxy.clone(),
+                https_proxy: cfg.https_proxy.clone(),
+                no_proxy: cfg.no_proxy.clone(),
+                ca_cert: cfg.ca_cert.clone(),
+            },
         }
     }
 }
@@ -138,6 +147,11 @@ impl Engine {
     /// 엔진 포트 변경. 실행 중이면 다음 시작부터 적용된다.
     pub fn set_port(&self, port: u16) {
         self.config.lock().unwrap().port = port;
+    }
+
+    /// 프록시·CA 변경. 다음 시작부터 적용된다.
+    pub fn set_network(&self, network: network::Network) {
+        self.config.lock().unwrap().network = network;
     }
 
     /// 배포판(WSL VM)의 메모리 사용량(바이트). `/proc/meminfo`의 전체 − 사용 가능. 실행 중이 아니면 None.
@@ -202,7 +216,8 @@ impl Engine {
         self.set_state(EngineState::Starting(StartPhase::StartingDaemon));
         // 이전 Gorae가 비정상 종료해 dockerd가 남아 있으면 정리한다(남은 프로세스는 ~10초 안에 사라지지만 기다리지 않는다).
         stop_dockerd_in_distro().await;
-        let daemon = Arc::new(Daemon::spawn(&cfg.log_dir)?);
+        network::apply_ca(cfg.network.ca_cert.as_deref()).await?;
+        let daemon = Arc::new(Daemon::spawn(&cfg.log_dir, &cfg.network.env_args())?);
 
         self.set_state(EngineState::Starting(StartPhase::WaitingForEngine));
         let deadline = Instant::now() + cfg.start_timeout;
