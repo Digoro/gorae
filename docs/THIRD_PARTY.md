@@ -64,3 +64,10 @@ GPL/LGPL 패키지의 소스는 Alpine aports(https://gitlab.alpinelinux.org/alp
 
 docker CLI 압축 파일의 `dockerd.exe`, `containerd-shim-runhcs-v1.exe`는 Windows 컨테이너용이라 쓰지 않는다.
 첫 번째·두 번째는 게시된 체크섬이 없어서 "처음 받을 때의 해시"를 고정한 것이다(변조 여부를 이 값으로 증명하지는 못하고, 이후에 값이 바뀌면 알아챌 수 있다).
+
+## 설치 파일 제작 도구 (7단계)
+
+| 구성 요소 | 버전 | 라이선스 | 출처 | SHA-256 | 비고 |
+|---|---|---|---|---|---|
+| Inno Setup | 7.1.1 | Inno Setup License | `scripts/install-innosetup.ps1`이 받아 `tools\innosetup`(gitignore)에 설치 | `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` | 서명자 CN=Pyrsys B.V. 도 확인. 빌드 도구이며 설치 파일에는 들어가지 않음 |
+| WebView2 Runtime 독립 설치기 (선택 동봉) | 1.3.327.23 | Microsoft 소프트웨어 사용 조건 | https://go.microsoft.com/fwlink/p/?LinkId=2124701 (`MicrosoftEdgeWebView2RuntimeInstallerX64.exe`, 295,406,344 바이트) | `00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb` | 서명자 Microsoft Corporation 확인. 항상 최신을 가리키는 링크라 Microsoft가 갱신하면 해시가 달라지고, `build-installer.ps1`이 중단하며 안내한다 |

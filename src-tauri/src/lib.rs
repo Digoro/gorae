@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod autostart;
+pub mod cli;
 pub mod config;
 pub mod docker;
 pub mod drives;

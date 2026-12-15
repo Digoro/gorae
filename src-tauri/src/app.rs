@@ -228,11 +228,13 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         show_main_window(app);
     }
 
-    // 첫 실행(배포판 없음)이면 위치를 고르는 화면을 띄우고 기다린다. 아니면 엔진을 바로 시작한다.
+    // 첫 실행(배포판 없음, 위치를 아직 안 골랐음)이면 위치를 고르는 화면을 띄우고 기다린다. 아니면 엔진을 바로 시작한다.
     // WSL 자체가 없거나 오류면 첫 실행으로 보지 않고 start()가 오류 패널을 만들게 한다.
     let h = app.clone();
     tauri::async_runtime::spawn(async move {
-        let needs = engine::wsl::check_available().await.is_ok() && matches!(engine::wsl::distro_exists().await, Ok(false));
+        // 설치기에서 이미 위치를 골랐으면(설정에 data_dir이 있으면) 다시 묻지 않고 그 위치에 만든다.
+        let chosen = h.try_state::<AppState>().is_some_and(|st| st.config.lock().unwrap().data_dir.is_some());
+        let needs = !chosen && engine::wsl::check_available().await.is_ok() && matches!(engine::wsl::distro_exists().await, Ok(false));
         if let Some(st) = h.try_state::<AppState>() {
             st.setup.send_replace(Some(needs));
         }
