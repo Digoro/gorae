@@ -84,7 +84,8 @@ impl EngineConfig {
             data_dir: cfg.data_dir(),
             rootfs: crate::config::paths::rootfs(),
             log_dir: crate::config::paths::log_dir(),
-            start_timeout: Duration::from_secs(60),
+            // 보안 프로그램이 많은 PC에서는 WSL VM과 dockerd가 느리게 뜰 수 있어 넉넉히 둔다(응답이 오면 바로 끝난다).
+            start_timeout: Duration::from_secs(180),
             pool: PoolOptions::default(),
             network: network::Network {
                 http_proxy: cfg.http_proxy.clone(),
@@ -232,7 +233,16 @@ impl Engine {
             if Instant::now() >= deadline {
                 daemon.kill().await;
                 let _ = wsl::terminate().await;
-                return Err(EngineError::new(ErrorKind::StartTimeout, format!("{}초 동안 /_ping 응답 없음", cfg.start_timeout.as_secs())));
+                // 원인을 알 수 있게 dockerd 로그 끝부분을 같이 남긴다(없으면 생략).
+                let tail = std::fs::read(cfg.log_dir.join("dockerd.log"))
+                    .map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(1500)..]).trim().to_string())
+                    .unwrap_or_default();
+                let mut detail = format!("{}초 동안 /_ping 응답 없음", cfg.start_timeout.as_secs());
+                if !tail.is_empty() {
+                    detail.push_str("\ndockerd 로그 끝:\n");
+                    detail.push_str(&tail);
+                }
+                return Err(EngineError::new(ErrorKind::StartTimeout, detail));
             }
             // dockerd 종료나 다음 재시도 중 먼저 오는 것을 기다린다.
             let _ = tokio::time::timeout(Duration::from_millis(250), exit_rx.changed()).await;

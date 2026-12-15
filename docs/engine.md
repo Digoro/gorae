@@ -33,7 +33,7 @@ Stopped/Error ─move_data()/clean_disk()─▶ Maintenance ─▶ Stopped (clea
 3. 중계 리슨 시작 — 포트 충돌(`AddrInUse`)과 Windows 예약 포트(`PermissionDenied`)를 dockerd를 띄우기 전에 알린다.
 4. 남아 있는 dockerd 정리(이전 Gorae가 비정상 종료한 경우). 붙들던 wsl.exe가 없어지면 WSL이 약 10초 안에 dockerd를 끝내지만 기다리지 않는다.
 5. `wsl.exe -d gorae -u root --exec /usr/bin/dockerd -H unix:///var/run/docker.sock` 실행·보유.
-6. 250 ms 간격으로 `/_ping`(시도당 3초 제한), 최대 60초. 그사이 dockerd가 끝나면 즉시 `DockerdExited`(로그 마지막 줄 포함).
+6. 250 ms 간격으로 `/_ping`(시도당 3초 제한), 최대 180초(보안 프로그램이 많은 PC 대비). 시간 초과 시 오류에 dockerd.log 끝부분(최대 1500바이트)을 붙인다. 그사이 dockerd가 끝나면 즉시 `DockerdExited`(로그 마지막 줄 포함).
 7. 연결 풀을 켜고 `Running`. 이후 dockerd 종료를 감시한다(폴링 없이 프로세스 종료 대기).
 
 ## 중지 순서
