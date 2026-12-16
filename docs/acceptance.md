@@ -8,7 +8,7 @@
 | 1 | `docker version` client/server | 통과 | client 29.8.2 / server 29.10.2 |
 | 2 | `docker run --rm hello-world` | 통과 | "Hello from Docker!" 출력, 종료 코드 0 |
 | 3 | `-p 8080:80 nginx` → localhost:8080 | 통과 | `Invoke-WebRequest` HTTP 200 (브라우저가 아닌 HTTP 클라이언트로 확인) |
-| 4 | Windows 폴더 바인드 마운트 | **실패(알려진 제한, 안내로 처리)** | `C:\...` 형태는 안 되고 `/mnt/c/...`는 됨. 아래 참고 |
+| 4 | Windows 폴더 바인드 마운트 | **통과(자동 변환, 개발 PC에서 확인)** | 중계가 `C:\...`를 `/mnt/c/...`로 바꿈. `-v`(역슬래시·슬래시·`:ro`), `--mount`, compose `./상대경로`, named volume·`/mnt/c` 회귀 확인. 회사 PC는 미확인 |
 | 5 | Gorae 창에 이미지·컨테이너 표시 | 통과 | 창 캡처에서 컨테이너 3개·이미지 4개 표시(`docs/screenshots` 아님, 임시 캡처) |
 | 6 | 창을 닫아도 엔진 유지 | 통과 | 창 닫은 뒤 `docker ps`에 컨테이너, localhost:8080 HTTP 200, WebView2 프로세스는 사라지고 gorae.exe 11 MB만 남음 |
 | 7 | 재부팅 후 자동 시작 | **미확인** | PC 재부팅이 필요해 하지 않음(자동 시작 Run 키가 만들어지는 것과 `--background` 인자는 7단계에서 확인) |
@@ -21,11 +21,11 @@
 - `docker run -v C:\Users\...\test:/data` → `invalid mode: /data`. dockerd는 Linux라 `C:`의 콜론을 구분자로 읽는다.
   `--mount type=bind,source=C:\...`도 `mount path must be absolute`로 실패한다. Docker Desktop은 자체 구성요소가 이 경로를 변환해 준다.
 - `-v /mnt/c/Users/이상훈/gorae-acc-test:/data`는 **동작**(한글 경로 포함, 파일 목록 확인).
-- **결정(2026-12-15): 안내만 한다.** README의 "알아 둘 제한"에 `/mnt/c/...` 사용법과 compose 주의를 적었다. 아래 2·3은 하지 않기로 했다(필요해지면 별도 단계).
-- 검토한 해결 후보:
-  1. 안내만(README에 `/mnt/c/...` 사용법) — 현재 상태.
-  2. Gorae의 2375 중계에서 HTTP 요청 본문을 읽어 `Binds`/`Mounts.Source`의 `C:\...`를 `/mnt/c/...`로 바꾼다. CLI·compose 모두 해결되지만, 요청 파싱·Content-Length 재계산·스트림 업그레이드 처리가 필요한 큰 작업이고 오동작 위험이 있다.
-  3. 배포판에 `/c` → `/mnt/c` 링크를 두어 Git Bash식 `/c/Users/...` 경로를 허용(`C:\` 형태는 여전히 안 됨).
+- **결정 변경(2026-12-16): 자동 변환한다.** 후보 2번을 구현했다. `engine/pathfix.rs`가 중계(`engine/relay.rs`)의 클라이언트→엔진 방향에서
+  `POST /containers/create` 본문의 `HostConfig.Binds`와 `Mounts[Type=bind].Source`를 `/mnt/<드라이브>/...`로 고치고 `Content-Length`를 갱신한다.
+  청크 본문·Upgrade·1 MiB 초과·JSON 오류는 그대로 통과시킨다. `\\wsl$\gorae\...`는 배포판 내부 경로로 바꾼다.
+- 개발 PC 실제 엔진 확인: `-v C:\...\한글 폴더:/data`, 슬래시 형태와 `:ro`(쓰기 차단 확인), `--mount`, named volume, `/mnt/c/...` 회귀, `docker compose`의 `./data/pg:/data`(컨테이너가 쓴 파일이 Windows에 보임).
+- 미확인: 회사 PC(WSL 2.6.x), compose v1/v2와 구버전 API 경로(docker 29.x/compose v5만 시험).
 
 ## 크기·메모리
 | 항목 | 값 |

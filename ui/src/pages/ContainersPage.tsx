@@ -9,7 +9,7 @@ import { errorText } from "../format";
 import { useStore } from "../store";
 import type { ContainerRow } from "../types";
 
-const COLS = "minmax(150px,1.2fr) minmax(170px,1.4fr) 150px minmax(110px,0.8fr) 90px 190px";
+const COLS = "minmax(130px,1.2fr) minmax(130px,1.2fr) 130px minmax(100px,0.8fr) 72px 164px";
 const NO_PROJECT = "";
 
 /** 확인이 필요한 삭제. 컨테이너 하나 또는 compose 프로젝트 전체. */
@@ -97,7 +97,7 @@ export function ContainersPage() {
             </div>
             <section className="card overflow-hidden">
               <div className="overflow-x-auto">
-                <div role="table" aria-label="컨테이너 목록" style={{ minWidth: 960 }}>
+                <div role="table" aria-label="컨테이너 목록" style={{ minWidth: 800 }}>
                   <div role="row" className="row hd" style={{ gridTemplateColumns: COLS }}>
                     {["이름", "이미지", "상태", "포트", "생성", "ID"].map((h) => <div key={h} role="columnheader">{h}</div>)}
                   </div>
@@ -135,8 +135,7 @@ export function ContainersPage() {
                             <div role="row" key={c.id} className="row" style={{ gridTemplateColumns: COLS }}>
                               <div role="cell" className="flex items-center gap-2.5 font-medium" style={{ paddingLeft: isProject ? 22 : undefined }}>
                                 <Dot tone={tone} />
-                                <button className="link truncate" onClick={() => go({ name: "detail", id: c.id })} title={c.name}>{c.name}</button>
-                                {c.service && c.service !== c.name && <span className="truncate text-xs font-normal" style={{ color: "var(--subtle)" }}>{c.service}</span>}
+                                <button className="link truncate" onClick={() => go({ name: "detail", id: c.id })} title={c.service && c.service !== c.name ? `${c.name} (서비스: ${c.service})` : c.name}>{c.name}</button>
                               </div>
                               <div role="cell" className="mono truncate" style={{ color: "var(--fg2)" }} title={c.image}>{c.image}</div>
                               <div role="cell"><Badge tone={tone}>{c.state.label}</Badge></div>
@@ -144,8 +143,8 @@ export function ContainersPage() {
                                 <PortCell row={c} onError={setError} />
                               </div>
                               <div role="cell" style={{ color: "var(--muted)" }}>{c.created}</div>
-                              <div role="cell" className="flex items-center gap-2">
-                                <span className="mono" style={{ color: "var(--muted)" }}>{c.short_id}</span>
+                              <div role="cell" className="flex items-center gap-1">
+                                <span className="mono mr-1" style={{ color: "var(--muted)" }}>{c.short_id}</span>
                                 <button className="icon-btn" aria-label="ID 복사" onClick={() => copy(c.id, c.id)}>
                                   {copied === c.id ? <Check size={15} color="var(--ok)" strokeWidth={2.2} /> : <Copy size={15} strokeWidth={2} />}
                                 </button>

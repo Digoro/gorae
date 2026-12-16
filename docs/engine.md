@@ -14,6 +14,7 @@ UI와 트레이는 `Engine::subscribe()`로 상태를 받아서 그리기만 한
 | `daemon.rs` | dockerd 실행·보유, 로그 수집(`dockerd.log` + 마지막 15줄), 종료 감시 |
 | `relay.rs` | Windows `127.0.0.1:<port>` 리스너, 연결마다 `wsl.exe --exec gorae-relay` 중계, 연결 풀 |
 | `ping.rs` | 중계를 거친 `GET /_ping` |
+| `pathfix.rs` | 클라이언트→엔진 요청 중 `containers/create`의 Windows 경로를 `/mnt/...`로 변환 |
 
 ## 상태
 

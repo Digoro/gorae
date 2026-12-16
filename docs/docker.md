@@ -23,3 +23,6 @@
   - 목록(실행/종료 코드 3, 포트 게시), 이미지(사용 중), 상세(명령, 재시작 정책, 포트, 환경 변수 비밀 값), 로그(stdout/stderr, 수준), 사용량 2회,
     중지·시작·재시작과 그때마다 변경 알림, 없는 컨테이너 오류 메시지, 정리 뒤 목록 갱신.
   - 엔진 재시작 뒤 구독이 다시 붙어 알림이 오는지, 엔진이 꺼진 동안은 알림이 없는지.
+
+## 삭제·pull·프로젝트 동작 (0.2.0)
+`client.rs`에 `remove_container`, `remove_image`, `prune_dangling_images`, `pull_image`(콜백으로 층별 진행), `project_action`(compose 라벨 기준 일괄 동작)을 추가했다. 오류 문구 변환은 `docker/pull.rs`. 실제 엔진 e2e(`removal_pull_projects_and_run_command`)로 확인했다.
