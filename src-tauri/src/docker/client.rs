@@ -296,6 +296,39 @@ impl DockerApi {
         Ok(r.space_reclaimed.unwrap_or(0).max(0) as u64)
     }
 
+    /// compose 프로젝트의 모든 컨테이너에 같은 동작을 한다(`start` | `stop` | `restart` | `remove`).
+    /// `remove`는 실행 중이어도 지운다. 하나가 실패해도 나머지는 계속하고, 실패한 것들을 모아서 오류로 알린다.
+    pub async fn project_action(&self, project: &str, action: &str) -> Result<()> {
+        if !matches!(action, "start" | "stop" | "restart" | "remove") {
+            return Err(DockerError { message: format!("알 수 없는 동작: {action}") });
+        }
+        let targets: Vec<(String, String)> = self
+            .list_containers()
+            .await?
+            .into_iter()
+            .filter(|c| c.project.as_deref() == Some(project))
+            .map(|c| (c.id, c.name))
+            .collect();
+        if targets.is_empty() {
+            return Err(DockerError { message: format!("'{project}' 프로젝트의 컨테이너를 찾지 못했습니다") });
+        }
+        let results = futures_util::future::join_all(targets.iter().map(|(id, _)| async move {
+            match action {
+                "start" => self.start_container(id).await,
+                "stop" => self.stop_container(id).await,
+                "restart" => self.restart_container(id).await,
+                _ => self.remove_container(id, true).await,
+            }
+        }))
+        .await;
+        let failed: Vec<String> = results
+            .into_iter()
+            .zip(&targets)
+            .filter_map(|(r, (_, name))| r.err().map(|e| format!("{name}: {}", super::pull::friendly_remove_error(&e.message))))
+            .collect();
+        if failed.is_empty() { Ok(()) } else { Err(DockerError { message: failed.join("\n") }) }
+    }
+
     /// 이미지를 받으면서 줄마다 `on_step`을 부른다. `on_step`이 false를 돌려주면(화면이 닫힘) 멈춘다.
     /// 엔진이 중간에 보낸 오류는 `PullStep::error`로 전달된다.
     pub async fn pull_image(&self, name: &str, tag: &str, mut on_step: impl FnMut(PullStep) -> bool) -> Result<()> {

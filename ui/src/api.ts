@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, Integration, Network, ImageList, LogEvent, Overview, Settings, StatsEvent,
+  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, Integration, Network, ImageList, LogEvent, Overview, PullEvent, Settings, StatsEvent,
 } from "./types";
 
 export const api = {
@@ -24,6 +24,11 @@ export const api = {
   cleanDisk: () => invoke<CleanResult>("clean_disk"),
   resetEngine: () => invoke<void>("reset_engine"),
   diagnostics: () => invoke<string>("diagnostics"),
+  containerRemove: (id: string, force: boolean) => invoke<void>("container_remove", { id, force }),
+  projectAction: (project: string, action: "start" | "stop" | "restart" | "remove") => invoke<void>("project_action", { project, action }),
+  imageRemove: (id: string) => invoke<void>("image_remove", { id }),
+  imagesPrune: () => invoke<number>("images_prune"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   openLogDir: () => invoke<void>("open_log_dir"),
   getSetup: () => invoke<boolean>("get_setup"),
   setupInstall: (path: string, integration: boolean) => invoke<void>("setup_install", { path, integration }),
@@ -41,6 +46,14 @@ export async function openLogs(id: string, tail: number, onEvent: (e: LogEvent) 
   const ch = new Channel<LogEvent>();
   ch.onmessage = onEvent;
   const stream = await invoke<number>("logs_open", { id, tail, onEvent: ch });
+  return () => void api.streamClose(stream);
+}
+
+/** 이미지 받기를 시작한다. 진행 상황은 onEvent로 오고, 반환 함수로 중단·정리한다. */
+export async function openPull(reference: string, onEvent: (e: PullEvent) => void): Promise<() => void> {
+  const ch = new Channel<PullEvent>();
+  ch.onmessage = onEvent;
+  const stream = await invoke<number>("image_pull_open", { reference, onEvent: ch });
   return () => void api.streamClose(stream);
 }
 

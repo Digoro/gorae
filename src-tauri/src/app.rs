@@ -490,44 +490,9 @@ pub async fn container_action(state: State<'_, AppState>, id: String, action: St
 }
 
 /// compose 프로젝트의 모든 컨테이너에 같은 동작을 한다. `start` | `stop` | `restart` | `remove`(실행 중이어도 지운다).
-/// 하나가 실패해도 나머지는 계속하고, 실패한 것들을 모아서 알려 준다.
 #[tauri::command]
 pub async fn project_action(state: State<'_, AppState>, project: String, action: String) -> Result<(), String> {
-    let a = api(&state)?;
-    if !matches!(action.as_str(), "start" | "stop" | "restart" | "remove") {
-        return Err(format!("알 수 없는 동작: {action}"));
-    }
-    let targets: Vec<(String, String)> = a
-        .list_containers()
-        .await
-        .map_err(|e| e.message)?
-        .into_iter()
-        .filter(|c| c.project.as_deref() == Some(project.as_str()))
-        .map(|c| (c.id, c.name))
-        .collect();
-    if targets.is_empty() {
-        return Err(format!("'{project}' 프로젝트의 컨테이너를 찾지 못했습니다"));
-    }
-    let results = futures_util::future::join_all(targets.iter().map(|(id, _)| {
-        let a = a.clone();
-        let action = action.clone();
-        let id = id.clone();
-        async move {
-            match action.as_str() {
-                "start" => a.start_container(&id).await,
-                "stop" => a.stop_container(&id).await,
-                "restart" => a.restart_container(&id).await,
-                _ => a.remove_container(&id, true).await,
-            }
-        }
-    }))
-    .await;
-    let failed: Vec<String> = results
-        .into_iter()
-        .zip(&targets)
-        .filter_map(|(r, (_, name))| r.err().map(|e| format!("{name}: {}", friendly_remove_error(&e.message))))
-        .collect();
-    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+    api(&state)?.project_action(&project, &action).await.map_err(|e| e.message)
 }
 
 /// `http://localhost:8080/path` 또는 `http://127.0.0.1:8080` 에서 포트를 꺼낸다. 그 밖의 주소는 None.

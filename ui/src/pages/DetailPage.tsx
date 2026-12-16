@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, openLogs, openStats } from "../api";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EnginePanel } from "../components/EnginePanel";
 import { Header } from "../components/Header";
 import { Alert, Badge, Dot, toneOf } from "../components/ui";
@@ -24,6 +25,9 @@ export function DetailPage({ id }: { id: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [reveal, setReveal] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [cmdCopied, setCmdCopied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +53,32 @@ export function DetailPage({ id }: { id: string }) {
     } finally {
       setActing(null);
       await load();
+    }
+  };
+
+  const doDelete = async () => {
+    if (!detail) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await api.containerRemove(id, detail.state.kind === "running");
+      go({ name: "containers" });
+    } catch (e) {
+      setConfirmDelete(false);
+      setActionError(errorText(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const copyRunCommand = async () => {
+    if (!detail) return;
+    try {
+      await navigator.clipboard.writeText(detail.run_command);
+      setCmdCopied(true);
+      window.setTimeout(() => setCmdCopied(false), 1500);
+    } catch {
+      setActionError("클립보드에 복사하지 못했습니다. 아래 명령을 직접 선택해서 복사하세요:\n" + detail.run_command);
     }
   };
 
@@ -85,15 +115,17 @@ export function DetailPage({ id }: { id: string }) {
                 <span className="mono" style={{ color: "var(--muted)" }}>{detail.short_id}</span>
               </div>
               <div className="flex gap-2">
+                <button className="btn" onClick={() => void copyRunCommand()} title="같은 컨테이너를 다시 만드는 docker run 명령을 복사합니다">{cmdCopied ? "복사했습니다" : "run 명령 복사"}</button>
                 <button className="btn" onClick={() => void act("restart")} disabled={!isRunning || acting !== null} style={{ opacity: !isRunning || acting ? 0.5 : 1 }}>재시작</button>
                 {isRunning || acting === "restarting" ? (
                   <button className="btn !font-semibold" onClick={() => void act("stop")} disabled={acting !== null} style={{ opacity: acting ? 0.6 : 1 }}>{acting === "stopping" ? "중지하는 중…" : "중지"}</button>
                 ) : (
                   <button className="btn btn-primary" onClick={() => void act("start")} disabled={acting !== null} style={{ opacity: acting ? 0.6 : 1 }}>{acting === "starting" ? "시작하는 중…" : "시작"}</button>
                 )}
+                <button className="btn" onClick={() => setConfirmDelete(true)} disabled={acting !== null} style={{ color: "var(--bad)", opacity: acting ? 0.5 : 1 }}>삭제</button>
               </div>
             </div>
-            {actionError && <div role="alert" className="rounded-lg px-3 py-2.5 text-[13px]" style={{ color: "var(--bad)", background: "var(--bad-bg)" }}>{actionError}</div>}
+            {actionError && <div role="alert" className="rounded-lg px-3 py-2.5 text-[13px]" style={{ color: "var(--bad)", background: "var(--bad-bg)", whiteSpace: "pre-wrap" }}>{actionError}</div>}
 
             <div role="tablist" aria-label="상세 탭" className="flex gap-1 border-b" style={{ borderColor: "var(--line)" }}>
               {([["overview", "개요"], ["logs", "로그"], ["env", "환경 변수"]] as const).map(([k, label]) => (
@@ -131,6 +163,17 @@ export function DetailPage({ id }: { id: string }) {
           </>
         )}
       </main>
+      {confirmDelete && detail && (
+        <ConfirmDialog
+          title="컨테이너 삭제"
+          confirmLabel={isRunning ? "정지하고 삭제" : "삭제"}
+          busy={deleting}
+          onConfirm={() => void doDelete()}
+          onCancel={() => setConfirmDelete(false)}
+        >
+          <b>{detail.name}</b> 컨테이너를 삭제합니다.{isRunning && " 실행 중이라서 먼저 정지합니다."} 컨테이너 안에만 있던 데이터는 사라지고, 이름 있는 볼륨과 이미지는 남습니다.
+        </ConfirmDialog>
+      )}
     </>
   );
 }

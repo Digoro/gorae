@@ -6,12 +6,17 @@ export interface StateView { kind: StateKind; label: string }
 export interface ContainerRow {
   id: string; short_id: string; name: string; image: string;
   state: StateView; ports: string; created: string;
+  /** compose 프로젝트·서비스 이름(compose가 만든 컨테이너만) */
+  project: string | null; service: string | null;
+  /** 호스트에 게시된 TCP 포트(브라우저로 열 수 있는 후보) */
+  port_links: number[];
 }
 
 export interface ImageRow {
   id: string; short_id: string; repo: string; tag: string;
   size: number; size_label: string; created: string; in_use: boolean;
 }
+export interface PullEvent { percent: number | null; status: string; done: boolean; error: string | null }
 export interface ImageList { rows: ImageRow[]; total_size: number; total_label: string }
 
 export interface EnvVar { key: string; value: string; secret: boolean }
@@ -21,6 +26,8 @@ export interface ContainerDetail {
   id: string; short_id: string; name: string; image: string; command: string;
   restart_policy: string; created_at: string; restart_count: number; state: StateView;
   network: string; ip: string; ports: PortView[]; mounts: MountView[]; env: EnvVar[];
+  /** 같은 컨테이너를 다시 만드는 docker run 한 줄(비밀 값은 가려짐) */
+  run_command: string;
 }
 
 export type LogLevel = "normal" | "muted" | "warn" | "error";

@@ -178,3 +178,123 @@ async fn feed_reconnects_after_engine_restart() {
     tokio::time::timeout(Duration::from_secs(10), rev.changed()).await.expect("재시작 뒤 알림 없음").unwrap();
     engine.stop().await.expect("엔진 중지");
 }
+
+/// 삭제·이미지 받기·compose 묶음·run 명령을 실제 엔진으로 확인한다.
+/// 시험용 이름은 모두 `gorae-e2e-`로 시작하고, 시작 전과 끝난 뒤에 지운다.
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요"]
+async fn removal_pull_projects_and_run_command() {
+    use gorae::docker::pull::{friendly_remove_error, PullTracker};
+
+    async fn wipe() {
+        let _ = wsl::exec("/usr/bin/docker", ["rm", "-f", "gorae-e2e-c1", "gorae-e2e-c2", "gorae-e2e-c3"]).await;
+        let _ = wsl::exec("/usr/bin/docker", ["rmi", "-f", "gorae-e2e-uniq:1", "gorae-e2e-dang:1"]).await;
+    }
+
+    let engine = Engine::new(test_config());
+    engine.start().await.expect("엔진 시작");
+    let api = DockerApi::connect(PORT).unwrap();
+    wipe().await;
+
+    // 이미지 받기: 진행 줄을 모아 끝 상태를 확인한다.
+    let _ = wsl::exec("/usr/bin/docker", ["rmi", "hello-world"]).await;
+    let mut tracker = PullTracker::default();
+    let mut lines = 0;
+    api.pull_image("hello-world", "latest", |s| {
+        assert!(s.error.is_none(), "{:?}", s.error);
+        tracker.update(s.id.as_deref(), s.status.as_deref(), s.current, s.total);
+        lines += 1;
+        true
+    })
+    .await
+    .unwrap();
+    let p = tracker.progress();
+    assert!(lines > 0 && p.done && p.percent == Some(100.0), "{p:?} (줄 {lines})");
+    let (rows, _) = api.list_images().await.unwrap();
+    assert!(rows.iter().any(|i| i.repo == "hello-world"));
+
+    // 없는 이미지는 스트림 중간 오류 또는 요청 오류로 알린다.
+    let mut engine_err = None;
+    let r = api.pull_image("gorae-e2e-does-not-exist", "nope", |s| {
+        engine_err = engine_err.take().or(s.error);
+        true
+    }).await;
+    let msg = r.err().map(|e| e.message).or(engine_err).expect("없는 이미지는 오류여야 함");
+    assert!(!msg.is_empty());
+
+    // compose 라벨이 붙은 컨테이너 2개: 목록의 project/service/port_links, run 명령
+    let _ = cli(&["pull", "-q", "alpine"]).await;
+    cli(&[
+        "run", "-d", "--name", "gorae-e2e-c1", "--label", "com.docker.compose.project=gorae-e2e-proj", "--label", "com.docker.compose.service=web",
+        "-p", "18081:8080", "-e", "FOO=bar baz", "-e", "DB_PASSWORD=hunter2", "-v", "gorae-e2e-vol:/data:ro", "--restart", "unless-stopped", "alpine", "sleep", "300",
+    ])
+    .await;
+    cli(&["run", "-d", "--name", "gorae-e2e-c2", "--label", "com.docker.compose.project=gorae-e2e-proj", "--label", "com.docker.compose.service=db", "alpine", "sleep", "300"]).await;
+    let rows = api.list_containers().await.unwrap();
+    let c1 = rows.iter().find(|c| c.name == "gorae-e2e-c1").unwrap();
+    assert_eq!(c1.project.as_deref(), Some("gorae-e2e-proj"));
+    assert_eq!(c1.service.as_deref(), Some("web"));
+    assert_eq!(c1.port_links, vec![18081]);
+    let c2 = rows.iter().find(|c| c.name == "gorae-e2e-c2").unwrap();
+    assert!(c2.port_links.is_empty());
+
+    let cmd = api.inspect("gorae-e2e-c1").await.unwrap().run_command;
+    assert!(cmd.starts_with("docker run -d --name gorae-e2e-c1 --restart unless-stopped"), "{cmd}");
+    assert!(cmd.contains("-p 18081:8080"), "{cmd}");
+    assert!(cmd.contains("-v gorae-e2e-vol:/data:ro"), "{cmd}");
+    assert!(cmd.contains("\"FOO=bar baz\""), "{cmd}");
+    assert!(cmd.contains("DB_PASSWORD=<비밀값>") && !cmd.contains("hunter2"), "{cmd}");
+    assert!(!cmd.contains("PATH="), "이미지 기본 환경 변수는 빠져야 함: {cmd}");
+    assert!(cmd.ends_with(" alpine"), "{cmd}");
+
+    // 실행 중인 컨테이너는 force 없이는 지워지지 않고, 이유가 한국어로 나온다.
+    let err = api.remove_container("gorae-e2e-c1", false).await.unwrap_err();
+    assert!(friendly_remove_error(&err.message).contains("정지하고 삭제"), "{err}");
+
+    // 프로젝트 단위 동작
+    api.project_action("gorae-e2e-proj", "stop").await.unwrap();
+    for n in ["gorae-e2e-c1", "gorae-e2e-c2"] {
+        assert_ne!(api.inspect(n).await.unwrap().state.kind, StateKind::Running, "{n}");
+    }
+    api.project_action("gorae-e2e-proj", "start").await.unwrap();
+    for n in ["gorae-e2e-c1", "gorae-e2e-c2"] {
+        assert_eq!(api.inspect(n).await.unwrap().state.kind, StateKind::Running, "{n}");
+    }
+    assert!(api.project_action("gorae-e2e-nope", "start").await.is_err());
+    assert!(api.project_action("gorae-e2e-proj", "explode").await.is_err());
+    api.project_action("gorae-e2e-proj", "remove").await.unwrap();
+    let rows = api.list_containers().await.unwrap();
+    assert!(rows.iter().all(|c| !c.name.starts_with("gorae-e2e-")));
+
+    // 이미지 삭제: 컨테이너가 쓰는 이미지는 거절, 컨테이너를 지우면 삭제
+    cli(&["create", "--name", "gorae-e2e-c3", "alpine", "true"]).await;
+    cli(&["commit", "gorae-e2e-c3", "gorae-e2e-uniq:1"]).await;
+    cli(&["rm", "-f", "gorae-e2e-c3"]).await;
+    cli(&["create", "--name", "gorae-e2e-c3", "gorae-e2e-uniq:1", "true"]).await;
+    let err = api.remove_image("gorae-e2e-uniq:1", false).await.unwrap_err();
+    assert!(friendly_remove_error(&err.message).contains("먼저 삭제"), "{err}");
+    api.remove_container("gorae-e2e-c3", false).await.unwrap();
+    api.remove_image("gorae-e2e-uniq:1", false).await.unwrap();
+    let (rows, _) = api.list_images().await.unwrap();
+    assert!(rows.iter().all(|i| i.repo != "gorae-e2e-uniq"));
+
+    // 태그 없는 이미지 정리: 이미 있던 dangling 이미지는 건드리지 않도록, 없을 때만 확인한다.
+    let (rows, _) = api.list_images().await.unwrap();
+    if rows.iter().all(|i| i.repo != "<none>") {
+        cli(&["create", "--name", "gorae-e2e-c3", "alpine", "true"]).await;
+        cli(&["commit", "gorae-e2e-c3", "gorae-e2e-dang:1"]).await;
+        cli(&["commit", "gorae-e2e-c3", "gorae-e2e-dang:1"]).await; // 같은 태그를 다시 붙이면 앞의 것이 <none>이 된다
+        cli(&["rm", "-f", "gorae-e2e-c3"]).await;
+        let (rows, _) = api.list_images().await.unwrap();
+        assert!(rows.iter().any(|i| i.repo == "<none>"), "dangling 이미지가 생겨야 함");
+        api.prune_dangling_images().await.unwrap();
+        let (rows, _) = api.list_images().await.unwrap();
+        assert!(rows.iter().all(|i| i.repo != "<none>"), "정리 뒤에는 없어야 함");
+    } else {
+        eprintln!("이미 있는 <none> 이미지를 지우지 않으려고 prune 시험을 건너뜀");
+    }
+
+    wipe().await;
+    let _ = wsl::exec("/usr/bin/docker", ["volume", "rm", "gorae-e2e-vol"]).await;
+    engine.stop().await.expect("엔진 중지");
+}
