@@ -138,6 +138,9 @@ pub fn friendly_remove_error(msg: &str) -> String {
     if m.contains("image is being used by stopped container") || m.contains("image has dependent child images") {
         return "이 이미지를 쓰는 컨테이너(정지됨)나 다른 이미지가 있습니다. 컨테이너를 먼저 삭제하세요.".into();
     }
+    if m.contains("volume is in use") {
+        return "이 볼륨을 쓰는 컨테이너가 있습니다(중지된 것 포함). 컨테이너를 먼저 삭제하세요.".into();
+    }
     if m.contains("cannot remove a running container") || m.contains("container is running: stop the container before removing") {
         return "실행 중인 컨테이너입니다. 정지하고 삭제하세요.".into();
     }
@@ -203,6 +206,7 @@ mod tests {
         assert!(friendly_remove_error("conflict: unable to delete abc (must be forced) - image is being used by stopped container 123").contains("먼저 삭제"));
         assert!(friendly_remove_error("cannot remove container \"x\": container is running: stop the container before removing or force remove").contains("정지하고 삭제"));
         assert!(friendly_remove_error("conflict: unable to remove repository reference \"a:1\" (must force) - container 39781c55a232 is using its referenced image 0dd60ea23f1c").contains("먼저 삭제"));
+        assert!(friendly_remove_error("remove pgdata: volume is in use - [abc123]").contains("컨테이너를 먼저 삭제"));
         assert_eq!(friendly_remove_error("No such image: x"), "No such image: x");
     }
 }

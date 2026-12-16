@@ -1,4 +1,4 @@
-import { Boxes, Layers, SlidersHorizontal } from "lucide-react";
+import { Boxes, Database, Layers, SlidersHorizontal } from "lucide-react";
 import { formatSize } from "../format";
 import { useStore } from "../store";
 import { Logo } from "./Logo";
@@ -21,7 +21,7 @@ function NavButton({ active, onClick, icon, label, count }: { active: boolean; o
 }
 
 export function Sidebar() {
-  const { route, go, engine, containers, images, overview } = useStore();
+  const { route, go, engine, containers, images, volumes, overview } = useStore();
   const running = engine.kind === "running";
   const is = (n: Route["name"]) => route.name === n || (n === "containers" && route.name === "detail");
   const tone = running ? "ok" : engine.kind === "error" ? "bad" : engine.kind === "stopped" ? "mute" : "warn";
@@ -38,6 +38,7 @@ export function Sidebar() {
       <nav aria-label="주 메뉴" className="flex flex-col gap-1">
         <NavButton active={is("containers")} onClick={() => go({ name: "containers" })} icon={<Boxes size={18} strokeWidth={1.8} />} label="컨테이너" count={running ? String(containers.length) : "—"} />
         <NavButton active={is("images")} onClick={() => go({ name: "images" })} icon={<Layers size={18} strokeWidth={1.8} />} label="이미지" count={running ? String(images.rows.length) : "—"} />
+        <NavButton active={is("volumes")} onClick={() => go({ name: "volumes" })} icon={<Database size={18} strokeWidth={1.8} />} label="볼륨" count={running ? String(volumes.length) : "—"} />
         <NavButton active={is("settings")} onClick={() => go({ name: "settings" })} icon={<SlidersHorizontal size={18} strokeWidth={1.8} />} label="설정" />
       </nav>
 

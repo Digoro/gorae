@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  CleanResult, ContainerDetail, ContainerRow, Drive, Engine, Integration, Network, ImageList, LogEvent, Overview, PullEvent, Settings, StatsEvent,
+  CleanResult, ContainerDetail, ContainerRow, Drive, VolumeRow, Engine, Integration, Network, ImageList, LogEvent, Overview, PullEvent, Settings, StatsEvent,
 } from "./types";
 
 export const api = {
@@ -11,6 +11,9 @@ export const api = {
   getOverview: () => invoke<Overview>("get_overview"),
   listContainers: () => invoke<ContainerRow[]>("list_containers"),
   listImages: () => invoke<ImageList>("list_images"),
+  listVolumes: () => invoke<VolumeRow[]>("list_volumes"),
+  volumeRemove: (name: string) => invoke<void>("volume_remove", { name }),
+  volumesPrune: () => invoke<[number, number]>("volumes_prune"),
   inspect: (id: string) => invoke<ContainerDetail>("inspect_container", { id }),
   containerAction: (id: string, action: "start" | "stop" | "restart") =>
     invoke<void>("container_action", { id, action }),

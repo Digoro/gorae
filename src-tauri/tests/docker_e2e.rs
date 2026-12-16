@@ -298,3 +298,67 @@ async fn removal_pull_projects_and_run_command() {
     let _ = wsl::exec("/usr/bin/docker", ["volume", "rm", "gorae-e2e-vol"]).await;
     engine.stop().await.expect("엔진 중지");
 }
+
+#[tokio::test]
+#[ignore = "WSL과 gorae 배포판 필요"]
+async fn volumes_list_remove_and_prune() {
+    use gorae::docker::pull::friendly_remove_error;
+
+    async fn wipe() {
+        let _ = wsl::exec("/usr/bin/docker", ["rm", "-f", "gorae-e2e-v1", "gorae-e2e-v2"]).await;
+        let _ = wsl::exec("/usr/bin/docker", ["volume", "rm", "-f", "gorae-e2e-named", "gorae-e2e-unused"]).await;
+    }
+    let d = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        async move { wsl::exec("/usr/bin/docker", args).await.expect("docker 실행") }
+    };
+
+    let engine = Engine::new(test_config());
+    engine.start().await.expect("엔진 시작");
+    let api = DockerApi::connect(PORT).unwrap();
+    wipe().await;
+    let _ = d(&["pull", "-q", "alpine"]).await;
+
+    // 이름 있는 볼륨 + 그것을 쓰는 (중지된) 컨테이너, 익명 볼륨 컨테이너, 아무도 안 쓰는 이름 있는 볼륨
+    assert!(d(&["create", "--name", "gorae-e2e-v1", "-v", "gorae-e2e-named:/data", "alpine"]).await.success());
+    assert!(d(&["create", "--name", "gorae-e2e-v2", "-v", "/anon", "alpine"]).await.success());
+    assert!(d(&["volume", "create", "gorae-e2e-unused"]).await.success());
+
+    let rows = api.list_volumes().await.unwrap();
+    let named = rows.iter().find(|v| v.name == "gorae-e2e-named").expect("이름 있는 볼륨");
+    assert_eq!(named.used_by, vec!["gorae-e2e-v1".to_string()]);
+    assert!(!named.anonymous && !named.created.is_empty(), "{named:?}");
+    let unused = rows.iter().find(|v| v.name == "gorae-e2e-unused").unwrap();
+    assert!(unused.used_by.is_empty());
+    let anon = rows.iter().find(|v| v.used_by == vec!["gorae-e2e-v2".to_string()]).expect("익명 볼륨");
+    assert!(anon.anonymous);
+    let anon_name = anon.name.clone();
+
+    // 쓰는 컨테이너가 있으면 거부하고 안내 문구로 바뀐다.
+    let e = api.remove_volume("gorae-e2e-named").await.expect_err("사용 중인 볼륨은 삭제 거부");
+    assert!(friendly_remove_error(&e.message).contains("컨테이너를 먼저 삭제"), "{}", e.message);
+
+    // 정리: 이름 있는 볼륨(미사용 포함)은 남아야 한다. 미사용 익명 볼륨이 원래 있으면(사용자 데이터일 수 있음) 정리는 건너뛴다.
+    d(&["rm", "-f", "gorae-e2e-v2"]).await; // 컨테이너만 지움(익명 볼륨은 남음)
+    let before = api.list_volumes().await.unwrap();
+    let stray: Vec<_> = before.iter().filter(|v| v.anonymous && v.used_by.is_empty()).map(|v| v.name.clone()).collect();
+    if stray.len() == 1 {
+        let (deleted, _) = api.prune_anonymous_volumes().await.unwrap();
+        assert_eq!(deleted, stray, "방금 만든 익명 볼륨만 정리");
+        let after = api.list_volumes().await.unwrap();
+        assert!(after.iter().any(|v| v.name == "gorae-e2e-unused"), "이름 있는 볼륨은 유지");
+    } else {
+        eprintln!("건너뜀: 미사용 익명 볼륨이 {}개라 정리 시험은 생략", stray.len());
+    }
+
+    // 컨테이너를 지운 뒤에는 삭제된다. (정리 시험을 건너뛴 경우를 위해 익명 볼륨도 직접 지운다)
+    let _ = api.remove_volume(&anon_name).await;
+    d(&["rm", "-f", "gorae-e2e-v1"]).await;
+    api.remove_volume("gorae-e2e-named").await.unwrap();
+    api.remove_volume("gorae-e2e-unused").await.unwrap();
+    let rows = api.list_volumes().await.unwrap();
+    assert!(!rows.iter().any(|v| v.name.starts_with("gorae-e2e-")));
+
+    wipe().await;
+    engine.stop().await.expect("엔진 중지");
+}

@@ -9,7 +9,7 @@ use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::query_parameters::{
     CreateImageOptionsBuilder, ListContainersOptionsBuilder, ListImagesOptionsBuilder, LogsOptionsBuilder,
-    PruneImagesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, RestartContainerOptionsBuilder,
+    PruneImagesOptionsBuilder, PruneVolumesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder, RemoveImageOptionsBuilder, RestartContainerOptionsBuilder,
     StatsOptionsBuilder, StopContainerOptionsBuilder,
 };
 use futures_util::{Stream, StreamExt};
@@ -296,6 +296,51 @@ impl DockerApi {
         Ok(r.space_reclaimed.unwrap_or(0).max(0) as u64)
     }
 
+    /// 볼륨 목록. 중지된 컨테이너를 포함해 어떤 컨테이너가 쓰는지 함께 돌려준다. 이름순.
+    pub async fn list_volumes(&self) -> Result<Vec<VolumeRow>> {
+        let vols = self.docker.list_volumes(None::<bollard::query_parameters::ListVolumesOptions>).await?;
+        let containers = self.docker.list_containers(Some(ListContainersOptionsBuilder::default().all(true).build())).await?;
+        let mut users: HashMap<String, Vec<String>> = HashMap::new();
+        for c in containers {
+            let name = c.names.as_ref().and_then(|n| n.first()).map(|n| n.trim_start_matches('/').to_string()).unwrap_or_default();
+            for m in c.mounts.unwrap_or_default() {
+                if let Some(v) = m.name {
+                    let list = users.entry(v).or_default();
+                    if !list.contains(&name) {
+                        list.push(name.clone());
+                    }
+                }
+            }
+        }
+        let now = now_unix();
+        let mut rows: Vec<VolumeRow> = vols
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| {
+                let created = v.created_at.as_deref().and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok()).map(|d| relative_time_ko(d.timestamp(), now)).unwrap_or_default();
+                let mut used_by = users.remove(&v.name).unwrap_or_default();
+                used_by.sort();
+                VolumeRow { anonymous: is_anonymous_volume(&v.name), name: v.name, driver: v.driver, created, used_by }
+            })
+            .collect();
+        rows.sort_by(|a, b| a.anonymous.cmp(&b.anonymous).then_with(|| a.name.cmp(&b.name)));
+        Ok(rows)
+    }
+
+    /// 볼륨을 지운다(안의 데이터도 사라진다). 쓰는 컨테이너가 있으면 엔진이 거부한다.
+    pub async fn remove_volume(&self, name: &str) -> Result<()> {
+        self.docker.remove_volume(name, Some(RemoveVolumeOptionsBuilder::default().force(false).build())).await?;
+        Ok(())
+    }
+
+    /// 어떤 컨테이너(중지된 것 포함)도 쓰지 않는 익명 볼륨만 지운다. 이름 있는 볼륨은 건드리지 않는다.
+    /// 지운 볼륨 이름들과 확보한 바이트 수를 돌려준다.
+    pub async fn prune_anonymous_volumes(&self) -> Result<(Vec<String>, u64)> {
+        let r = self.docker.prune_volumes(Some(PruneVolumesOptionsBuilder::default().build())).await?;
+        Ok((r.volumes_deleted.unwrap_or_default(), r.space_reclaimed.unwrap_or(0).max(0) as u64))
+    }
+
     /// compose 프로젝트의 모든 컨테이너에 같은 동작을 한다(`start` | `stop` | `restart` | `remove`).
     /// `remove`는 실행 중이어도 지운다. 하나가 실패해도 나머지는 계속하고, 실패한 것들을 모아서 오류로 알린다.
     pub async fn project_action(&self, project: &str, action: &str) -> Result<()> {
@@ -372,7 +417,7 @@ impl DockerApi {
     /// 컨테이너·이미지 변경 이벤트 스트림. 내용은 쓰지 않고 "바뀌었다"는 신호로만 쓴다.
     pub fn events(&self) -> impl Stream<Item = Result<()>> + use<> {
         let mut filters: HashMap<String, Vec<String>> = HashMap::new();
-        filters.insert("type".into(), vec!["container".into(), "image".into()]);
+        filters.insert("type".into(), vec!["container".into(), "image".into(), "volume".into()]);
         let opts = bollard::query_parameters::EventsOptionsBuilder::default().filters(&filters).build();
         self.docker.events(Some(opts)).map(|r| r.map(|_| ()).map_err(DockerError::from))
     }

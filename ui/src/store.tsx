@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
 import { errorText } from "./format";
-import type { ContainerRow, Engine, ImageList, Overview, Route } from "./types";
+import type { ContainerRow, Engine, ImageList, Overview, Route, VolumeRow } from "./types";
 
 export type Theme = "dark" | "light";
 
@@ -9,6 +9,7 @@ interface Store {
   engine: Engine;
   containers: ContainerRow[];
   images: ImageList;
+  volumes: VolumeRow[];
   overview: Overview | null;
   /** 목록을 처음 읽는 중(엔진이 실행 중인데 아직 못 받음) */
   loading: boolean;
@@ -45,6 +46,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [engine, setEngine] = useState<Engine>(INITIAL_ENGINE);
   const [containers, setContainers] = useState<ContainerRow[]>([]);
   const [images, setImages] = useState<ImageList>(EMPTY_IMAGES);
+  const [volumes, setVolumes] = useState<VolumeRow[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
@@ -71,10 +73,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!runningRef.current) return;
     try {
-      const [c, i, o] = await Promise.all([api.listContainers(), api.listImages(), api.getOverview()]);
+      const [c, i, v, o] = await Promise.all([api.listContainers(), api.listImages(), api.listVolumes(), api.getOverview()]);
       if (!runningRef.current) return;
       setContainers(c);
       setImages(i);
+      setVolumes(v);
       setOverview(o);
       setListError(null);
     } catch (e) {
@@ -114,6 +117,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } else {
       setContainers([]);
       setImages(EMPTY_IMAGES);
+      setVolumes([]);
       setOverview(null);
       setLoading(false);
       setListError(null);
@@ -147,10 +151,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(
     () => ({
-      engine, containers, images, overview, loading, listError, route, go, query, setQuery, theme, setTheme,
+      engine, containers, images, volumes, overview, loading, listError, route, go, query, setQuery, theme, setTheme,
       revision, startEngine, stopEngine, restartEngine, engineBusy, setup, finishSetup,
     }),
-    [engine, containers, images, overview, loading, listError, route, go, query, theme, setTheme, revision,
+    [engine, containers, images, volumes, overview, loading, listError, route, go, query, theme, setTheme, revision,
      startEngine, stopEngine, restartEngine, engineBusy, setup, finishSetup],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

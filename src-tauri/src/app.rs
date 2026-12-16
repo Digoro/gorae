@@ -26,7 +26,7 @@ use crate::config::{self, Config};
 use crate::drives;
 use crate::integration::{self, Env};
 use crate::docker::client::{DockerApi, EngineVersion};
-use crate::docker::model::{format_size, ContainerDetail, ContainerRow, ImageRow, LogLine, StatsView};
+use crate::docker::model::{format_size, ContainerDetail, ContainerRow, ImageRow, LogLine, StatsView, VolumeRow};
 use crate::docker::pull::{friendly_pull_error, friendly_remove_error, split_reference, PullTracker};
 use crate::docker::watch::ChangeFeed;
 use crate::engine::{self, Engine, EngineConfig, EngineState};
@@ -537,6 +537,26 @@ pub async fn image_remove(state: State<'_, AppState>, id: String) -> Result<(), 
 pub async fn images_prune(state: State<'_, AppState>) -> Result<u64, String> {
     let a = api(&state)?;
     a.prune_dangling_images().await.map_err(|e| e.message)
+}
+
+#[tauri::command]
+pub async fn list_volumes(state: State<'_, AppState>) -> Result<Vec<VolumeRow>, String> {
+    api(&state)?.list_volumes().await.map_err(|e| e.message)
+}
+
+/// 볼륨을 지운다. 안의 데이터도 사라지며, 쓰는 컨테이너가 있으면 이유를 알려 준다.
+#[tauri::command]
+pub async fn volume_remove(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    let a = api(&state)?;
+    a.remove_volume(&name).await.map_err(|e| friendly_remove_error(&e.message))
+}
+
+/// 쓰이지 않는 익명 볼륨을 지우고 (지운 개수, 확보한 바이트)를 돌려준다. 이름 있는 볼륨은 지우지 않는다.
+#[tauri::command]
+pub async fn volumes_prune(state: State<'_, AppState>) -> Result<(usize, u64), String> {
+    let a = api(&state)?;
+    let (names, freed) = a.prune_anonymous_volumes().await.map_err(|e| e.message)?;
+    Ok((names.len(), freed))
 }
 
 /// 이미지를 받으면서 진행 상황을 `on_event`로 보낸다. 반환값은 `stream_close`에 쓰는 번호.

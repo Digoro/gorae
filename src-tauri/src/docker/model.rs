@@ -63,6 +63,22 @@ pub struct ImageRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VolumeRow {
+    pub name: String,
+    pub driver: String,
+    pub created: String,
+    /// 이 볼륨을 마운트한 컨테이너 이름(중지된 것 포함). 비어 있으면 미사용
+    pub used_by: Vec<String>,
+    /// `docker run -v /경로`처럼 이름 없이 만들어진 볼륨(이름이 64자리 16진수)
+    pub anonymous: bool,
+}
+
+/// 이름 없이 만들어진 볼륨은 이름이 64자리 16진수 ID다.
+pub fn is_anonymous_volume(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnvVar {
     pub key: String,
     pub value: String,
@@ -677,5 +693,13 @@ mod tests {
         );
         assert!(!cmd.contains("hunter2"));
         assert_eq!(build_run_command("", "alpine", "no", &[], &[], &[]), "docker run -d alpine");
+    }
+
+    #[test]
+    fn detects_anonymous_volumes() {
+        assert!(is_anonymous_volume(&"a1".repeat(32)));
+        assert!(!is_anonymous_volume("pgdata"));
+        assert!(!is_anonymous_volume(&"a1".repeat(31)));
+        assert!(!is_anonymous_volume(&"zz".repeat(32)));
     }
 }

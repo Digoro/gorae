@@ -17,6 +17,13 @@ export interface ImageRow {
   size: number; size_label: string; created: string; in_use: boolean;
 }
 export interface PullEvent { percent: number | null; status: string; done: boolean; error: string | null }
+export interface VolumeRow {
+  name: string; driver: string; created: string;
+  /** 이 볼륨을 마운트한 컨테이너(중지된 것 포함). 비어 있으면 미사용 */
+  used_by: string[];
+  /** 이름 없이 만들어진 볼륨(이름이 64자리 ID) */
+  anonymous: boolean;
+}
 export interface ImageList { rows: ImageRow[]; total_size: number; total_label: string }
 
 export interface EnvVar { key: string; value: string; secret: boolean }
@@ -59,5 +66,6 @@ export interface CleanResult { before: number; after: number }
 export type Route =
   | { name: "containers" }
   | { name: "images" }
+  | { name: "volumes" }
   | { name: "settings" }
   | { name: "detail"; id: string };
