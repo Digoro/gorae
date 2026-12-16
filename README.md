@@ -67,25 +67,25 @@ Compose 프로젝트별로 묶어 보여 주고, 그룹 단위로 시작·중지
 - 이미지·컨테이너·볼륨은 배포판의 가상 디스크 `ext4.vhdx` 한 파일에 저장됩니다. 위치는 설치 때 고르고, 나중에 설정에서 옮길 수 있습니다.
 - 창을 닫아도 트레이에서 엔진이 유지되고, 트레이의 "종료"를 누르면 컨테이너를 정상 종료한 뒤 끝납니다.
 
-## 자주 묻는 질문
+## Q&A
 
-**Docker Desktop을 대신할 수 있나요?**
-컨테이너를 만들고 돌리는 일(`docker`, `docker compose`)과 관리 화면은 대신합니다. Kubernetes, 확장 기능, 자동 업데이트는 없습니다.
+### Q. Docker Desktop을 대신할 수 있나요?
+**A.** 컨테이너를 만들고 돌리는 일(`docker`, `docker compose`)과 관리 화면은 대신합니다. Kubernetes, 확장 기능, 자동 업데이트는 없습니다.
 Docker Desktop과 동시에 켜 두면 `docker` 명령이 어느 엔진을 쓰는지 헷갈리니 하나만 쓰세요.
 
-**데이터는 어디에 쌓이나요? 디스크가 부족해요.**
-`ext4.vhdx` 파일에 쌓이고 기본 위치는 `C:` 아래입니다. 이미지를 많이 쓴다면 설치 때 여유 있는 드라이브를 고르세요(최소 5 GB, SSD 권장).
+### Q. 데이터는 어디에 쌓이나요? 디스크가 부족해요.
+**A.** `ext4.vhdx` 파일에 쌓이고 기본 위치는 `C:` 아래입니다. 이미지를 많이 쓴다면 설치 때 여유 있는 드라이브를 고르세요(최소 5 GB, SSD 권장).
 이미지를 지워도 파일은 자동으로 줄지 않습니다. 설정의 **디스크 정리**를 누르면 Windows에 공간이 돌아옵니다(엔진이 잠시 멈춥니다).
 
-**DB 컨테이너가 권한 오류로 죽어요.**
-Windows 폴더(`/mnt/c`)를 DB 데이터 폴더로 바인드하면 WSL 파일 시스템 특성상 권한 오류가 날 수 있습니다.
+### Q. DB 컨테이너가 권한 오류로 죽어요.
+**A.** Windows 폴더(`/mnt/c`)를 DB 데이터 폴더로 바인드하면 WSL 파일 시스템 특성상 권한 오류가 날 수 있습니다.
 DB는 named volume을 쓰세요: `-v pgdata:/var/lib/postgresql/data`
 
-**포트가 다른 PC에서 안 열려요.**
-게시한 포트(`-p 8080:80`)와 엔진 포트(2375)는 Windows의 `localhost`에서만 열립니다. 의도된 동작입니다.
+### Q. 포트가 다른 PC에서 안 열려요.
+**A.** 게시한 포트(`-p 8080:80`)와 엔진 포트(2375)는 Windows의 `localhost`에서만 열립니다. 의도된 동작입니다.
 
-**`host.docker.internal`이 안 돼요.**
-기본 제공되지 않습니다.
+### Q. `host.docker.internal`이 안 돼요.
+**A.** 기본 제공되지 않습니다.
 
 ## 오프라인 환경
 
@@ -97,11 +97,6 @@ docker save -o nginx.tar nginx:latest        # 인터넷이 되는 PC
 docker load -i nginx.tar                      # 오프라인 PC
 ```
 
-## 제거
-
-"앱 및 기능"에서 Gorae를 제거하면 엔진을 멈추고 환경 변수·PATH·자동 시작 항목을 되돌립니다.
-엔진 데이터(이미지·컨테이너·볼륨)를 함께 지울지 묻고, 기본값은 "지우지 않음"입니다.
-
 ## 개발
 
 - 구성: `src-tauri/`(Rust, Tauri 2), `ui/`(React·TypeScript·Tailwind), `tools/gorae-relay/`(배포판 안 중계기), `scripts/`, `installer/`(Inno Setup).
@@ -109,7 +104,3 @@ docker load -i nginx.tar                      # 오프라인 PC
 - 설치 파일: `scripts\build-installer.ps1`. `-SkipBuild`를 쓰려면 먼저
   `node ui\node_modules\@tauri-apps\cli\tauri.js build --no-bundle`로 만든 exe여야 합니다(그냥 `cargo build --release`의 exe는 화면 파일이 없어 창이 비어 있습니다).
 - 브랜드(로고, 색, 글꼴) 규칙: [docs/BRAND.md](docs/BRAND.md). 서드파티 구성요소와 라이선스: [THIRD_PARTY.md](THIRD_PARTY.md).
-
----
-
-Made by 이상훈 (digoro)
