@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::{Child, ChildStderr};
+use tokio::process::Child;
 use tokio::task::JoinSet;
 
 use super::error::{EngineError, ErrorKind};
@@ -133,8 +133,21 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
     let (mut child, pooled) = Pool::take(&pool)?;
     let mut cin = child.stdin.take().expect("stdin piped");
     let mut cout = child.stdout.take().expect("stdout piped");
-    let cerr = child.stderr.take();
     let (mut rd, mut wr) = sock.into_split();
+
+    // 중계기가 stderr에 쓰면(예: 소켓이 아직 없음) 그 첫 덩어리를 받는다. wsl.exe는 stdin이 열려 있으면
+    // 중계기가 끝난 뒤에도 stdout을 닫지 않을 수 있어서, 이 신호가 없으면 클라이언트가 한참 기다리게 된다.
+    let (err_tx, mut err_rx) = tokio::sync::oneshot::channel::<String>();
+    if let Some(mut cerr) = child.stderr.take() {
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            let n = cerr.read(&mut buf).await.unwrap_or(0);
+            let text = clean_stderr(&buf[..n]);
+            if !text.is_empty() {
+                let _ = err_tx.send(text);
+            }
+        });
+    }
 
     // 클라이언트 → 엔진. 클라이언트가 송신을 닫으면(EOF) 자식 stdin만 닫는다(half-close 보존).
     let up = async move {
@@ -149,7 +162,23 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
         let _ = wr.shutdown().await;
         r
     };
-    let (u, d) = tokio::join!(up, down);
+    let relay_error = async {
+        match (&mut err_rx).await {
+            Ok(text) => text,
+            Err(_) => std::future::pending().await, // 오류 출력 없이 끝났다
+        }
+    };
+    let mut stderr = String::new();
+    let (sent, received, up_err, down_err) = tokio::select! {
+        (u, d) = async { tokio::join!(up, down) } => {
+            (u.as_ref().copied().unwrap_or(0), d.as_ref().copied().unwrap_or(0), u.err(), d.err())
+        }
+        text = relay_error => {
+            // 위 두 작업이 drop되면서 클라이언트 소켓이 닫힌다.
+            stderr = text;
+            (0, 0, None, None)
+        }
+    };
     // 양쪽이 끝나면 자식은 곧 종료한다. 남아 있으면 정리한다.
     let status = match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
         Ok(Ok(status)) => Some(status),
@@ -158,9 +187,9 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
             None
         }
     };
-    let sent = u.as_ref().copied().unwrap_or(0);
-    let received = d.as_ref().copied().unwrap_or(0);
-    let stderr = read_stderr(cerr).await;
+    if stderr.is_empty() {
+        stderr = err_rx.try_recv().unwrap_or_default();
+    }
     let ms = t0.elapsed().as_millis() as u64;
     // 엔진에서 한 바이트도 못 받았거나 중계기가 오류를 출력했으면 원인을 남긴다(평소에는 조용).
     if received == 0 || !stderr.is_empty() {
@@ -168,7 +197,7 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
             id, pooled, sent, received, ms,
             exit = ?status.and_then(|s| s.code()),
             stderr = %stderr,
-            up_err = ?u.as_ref().err(), down_err = ?d.as_ref().err(),
+            up_err = ?up_err, down_err = ?down_err,
             "중계 연결에서 응답을 받지 못했거나 중계기가 오류를 냈습니다"
         );
     } else {
@@ -177,13 +206,10 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
     Ok(())
 }
 
-/// 자식의 stderr를 최대 2 KB, 0.5초까지 읽는다. wsl.exe 자체 메시지는 UTF-16이라 NUL을 걷어 낸다.
-async fn read_stderr(cerr: Option<ChildStderr>) -> String {
-    let Some(cerr) = cerr else { return String::new() };
-    let mut buf = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_millis(500), cerr.take(2048).read_to_end(&mut buf)).await;
-    buf.retain(|&b| b != 0);
-    String::from_utf8_lossy(&buf).trim().to_string()
+/// 자식의 stderr 바이트를 문자열로. wsl.exe 자체 메시지는 UTF-16이라 NUL을 걷어 낸다.
+fn clean_stderr(bytes: &[u8]) -> String {
+    let b: Vec<u8> = bytes.iter().copied().filter(|&c| c != 0).collect();
+    String::from_utf8_lossy(&b).trim().to_string()
 }
 
 /// 중계의 자식 프로세스: `wsl.exe -d gorae -u root --exec /usr/local/bin/gorae-relay`

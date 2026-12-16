@@ -31,6 +31,11 @@ pub async fn ping_diag(port: u16, timeout: Duration) -> Result<(), String> {
                 Ok(n) => {
                     buf.extend_from_slice(&chunk[..n]);
                     received.store(buf.len(), Ordering::Relaxed);
+                    // 응답이 다 왔으면 EOF를 기다리지 않는다. 일부 환경(WSL 2.6.x 등)에서는 wsl.exe가
+                    // 중계기가 끝난 뒤에도 stdout을 닫지 않아, EOF를 기다리면 정상 응답을 받고도 시간 초과가 난다(실측).
+                    if response_complete(&buf) {
+                        break;
+                    }
                 }
                 Err(e) => return Err(format!("응답 읽기 실패: {e} (받은 {}바이트)", buf.len())),
             }
@@ -48,6 +53,20 @@ pub async fn ping_diag(port: u16, timeout: Duration) -> Result<(), String> {
             0 => format!("{}초 안에 연결되지 않음", timeout.as_secs()),
             _ => format!("요청을 보냈지만 {}초 안에 응답이 끝나지 않음(받은 {}바이트)", timeout.as_secs(), received.load(Ordering::Relaxed)),
         }),
+    }
+}
+
+/// HTTP 응답이 헤더와 `Content-Length`만큼의 본문까지 다 왔는지. `Content-Length`가 없으면 false(EOF를 기다린다).
+pub fn response_complete(buf: &[u8]) -> bool {
+    let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+    let head = String::from_utf8_lossy(&buf[..head_end]);
+    let len = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok()).flatten()
+    });
+    match len {
+        Some(n) => buf.len() >= head_end + 4 + n,
+        None => false,
     }
 }
 
@@ -123,5 +142,35 @@ mod tests {
 
         let port = serve_once(Some(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")).await;
         assert!(ping_diag(port, Duration::from_secs(2)).await.is_ok());
+    }
+
+    #[test]
+    fn response_complete_follows_content_length() {
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"));
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nO"));
+        assert!(response_complete(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nOK"));
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\n\r\nOK"), "길이를 모르면 EOF까지 기다린다");
+    }
+
+    #[tokio::test]
+    async fn ping_succeeds_even_if_server_never_closes() {
+        // 응답은 다 보내고 연결은 닫지 않는 서버(wsl.exe가 EOF를 늦게 주는 환경)를 흉내 낸다.
+        let port = serve_once_open(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nServer: Docker\r\n\r\nOK").await;
+        let t = std::time::Instant::now();
+        assert!(ping_diag(port, Duration::from_secs(5)).await.is_ok());
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    async fn serve_once_open(reply: &'static [u8]) -> u16 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut b = [0u8; 256];
+            let _ = tokio::io::AsyncReadExt::read(&mut s, &mut b).await;
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut s, reply).await;
+            tokio::time::sleep(Duration::from_secs(10)).await; // 닫지 않는다
+        });
+        port
     }
 }
