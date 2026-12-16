@@ -27,6 +27,7 @@ use crate::drives;
 use crate::integration::{self, Env};
 use crate::docker::client::{DockerApi, EngineVersion};
 use crate::docker::model::{format_size, ContainerDetail, ContainerRow, ImageRow, LogLine, StatsView};
+use crate::docker::pull::{friendly_pull_error, friendly_remove_error, split_reference, PullTracker};
 use crate::docker::watch::ChangeFeed;
 use crate::engine::{self, Engine, EngineConfig, EngineState};
 
@@ -137,6 +138,15 @@ pub struct LogEvent {
     pub lines: Vec<LogLine>,
     /// 스트림이 끝남(컨테이너가 멈췄거나 연결이 끊김)
     pub ended: bool,
+    pub error: Option<String>,
+}
+
+/// 이미지 받기 진행 상황. `error`가 있으면 거기서 끝난다.
+#[derive(Debug, Clone, Serialize)]
+pub struct PullEvent {
+    pub percent: Option<f32>,
+    pub status: String,
+    pub done: bool,
     pub error: Option<String>,
 }
 
@@ -477,6 +487,127 @@ pub async fn container_action(state: State<'_, AppState>, id: String, action: St
         other => return Err(format!("알 수 없는 동작: {other}")),
     }
     .map_err(|e| e.message)
+}
+
+/// compose 프로젝트의 모든 컨테이너에 같은 동작을 한다. `start` | `stop` | `restart` | `remove`(실행 중이어도 지운다).
+/// 하나가 실패해도 나머지는 계속하고, 실패한 것들을 모아서 알려 준다.
+#[tauri::command]
+pub async fn project_action(state: State<'_, AppState>, project: String, action: String) -> Result<(), String> {
+    let a = api(&state)?;
+    if !matches!(action.as_str(), "start" | "stop" | "restart" | "remove") {
+        return Err(format!("알 수 없는 동작: {action}"));
+    }
+    let targets: Vec<(String, String)> = a
+        .list_containers()
+        .await
+        .map_err(|e| e.message)?
+        .into_iter()
+        .filter(|c| c.project.as_deref() == Some(project.as_str()))
+        .map(|c| (c.id, c.name))
+        .collect();
+    if targets.is_empty() {
+        return Err(format!("'{project}' 프로젝트의 컨테이너를 찾지 못했습니다"));
+    }
+    let results = futures_util::future::join_all(targets.iter().map(|(id, _)| {
+        let a = a.clone();
+        let action = action.clone();
+        let id = id.clone();
+        async move {
+            match action.as_str() {
+                "start" => a.start_container(&id).await,
+                "stop" => a.stop_container(&id).await,
+                "restart" => a.restart_container(&id).await,
+                _ => a.remove_container(&id, true).await,
+            }
+        }
+    }))
+    .await;
+    let failed: Vec<String> = results
+        .into_iter()
+        .zip(&targets)
+        .filter_map(|(r, (_, name))| r.err().map(|e| format!("{name}: {}", friendly_remove_error(&e.message))))
+        .collect();
+    if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+/// `http://localhost:8080/path` 또는 `http://127.0.0.1:8080` 에서 포트를 꺼낸다. 그 밖의 주소는 None.
+fn localhost_port(url: &str) -> Option<u16> {
+    url.strip_prefix("http://localhost:")
+        .or_else(|| url.strip_prefix("http://127.0.0.1:"))
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .and_then(|p| p.parse::<u16>().ok())
+}
+
+/// 기본 브라우저로 `http://localhost:<포트>`를 연다. 이 PC의 게시 포트 말고는 열지 않는다.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    if localhost_port(&url).is_none() {
+        return Err("localhost의 http 주소만 열 수 있습니다".into());
+    }
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    // SAFETY: 두 버퍼는 NUL로 끝나고 호출이 끝날 때까지 살아 있다. 나머지 인자는 null 허용.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(&url).as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    // 32보다 크면 성공
+    if (r as usize) > 32 { Ok(()) } else { Err("브라우저를 열지 못했습니다".into()) }
+}
+
+/// 컨테이너를 지운다. `force`면 실행 중이어도 정지하고 지운다.
+#[tauri::command]
+pub async fn container_remove(state: State<'_, AppState>, id: String, force: bool) -> Result<(), String> {
+    let a = api(&state)?;
+    a.remove_container(&id, force).await.map_err(|e| friendly_remove_error(&e.message))
+}
+
+/// 이미지를 지운다. 쓰는 컨테이너가 있으면 이유를 알려 준다.
+#[tauri::command]
+pub async fn image_remove(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let a = api(&state)?;
+    a.remove_image(&id, false).await.map_err(|e| friendly_remove_error(&e.message))
+}
+
+/// 태그 없는 이미지를 지우고 돌려받은 바이트 수를 돌려준다.
+#[tauri::command]
+pub async fn images_prune(state: State<'_, AppState>) -> Result<u64, String> {
+    let a = api(&state)?;
+    a.prune_dangling_images().await.map_err(|e| e.message)
+}
+
+/// 이미지를 받으면서 진행 상황을 `on_event`로 보낸다. 반환값은 `stream_close`에 쓰는 번호.
+#[tauri::command]
+pub async fn image_pull_open(state: State<'_, AppState>, reference: String, on_event: Channel<PullEvent>) -> Result<u64, String> {
+    let (name, tag) = split_reference(&reference)?;
+    let a = stream_api(&state)?;
+    let handle = tauri::async_runtime::spawn(async move {
+        let mut tracker = PullTracker::default();
+        let mut last_sent = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let mut engine_error: Option<String> = None;
+        let result = a
+            .pull_image(&name, &tag, |step| {
+                if let Some(e) = step.error {
+                    engine_error = Some(e);
+                    return false;
+                }
+                tracker.update(step.id.as_deref(), step.status.as_deref(), step.current, step.total);
+                // 진행 줄은 초당 수백 개 올 수 있어 화면으로는 0.12초에 한 번만 보낸다.
+                if last_sent.elapsed() >= std::time::Duration::from_millis(120) {
+                    last_sent = std::time::Instant::now();
+                    let p = tracker.progress();
+                    return on_event.send(PullEvent { percent: p.percent, status: p.status, done: false, error: None }).is_ok();
+                }
+                true
+            })
+            .await;
+        let error = match (result, engine_error) {
+            (Err(e), _) => Some(friendly_pull_error(&e.message)),
+            (Ok(()), Some(m)) => Some(friendly_pull_error(&m)),
+            (Ok(()), None) => None,
+        };
+        let done = error.is_none();
+        let _ = on_event.send(PullEvent { percent: done.then_some(100.0), status: if done { "완료".into() } else { String::new() }, done, error });
+    });
+    Ok(register(&state, handle))
 }
 
 fn register(state: &AppState, handle: tauri::async_runtime::JoinHandle<()>) -> u64 {
@@ -824,4 +955,20 @@ pub async fn pick_ca_file(app: AppHandle) -> Option<String> {
     .await
     .ok()??;
     picked.into_path().ok().map(|p| p.display().to_string())
+}
+
+#[cfg(test)]
+mod open_url_tests {
+    use super::localhost_port;
+
+    #[test]
+    fn only_local_http_ports_are_accepted() {
+        assert_eq!(localhost_port("http://localhost:8080"), Some(8080));
+        assert_eq!(localhost_port("http://127.0.0.1:3000/app?x=1"), Some(3000));
+        assert_eq!(localhost_port("https://localhost:8443"), None);
+        assert_eq!(localhost_port("http://evil.example.com:80"), None);
+        assert_eq!(localhost_port("http://localhost:80@evil.com"), None);
+        assert_eq!(localhost_port("http://localhost:99999"), None);
+        assert_eq!(localhost_port("file:///C:/Windows/System32/calc.exe"), None);
+    }
 }

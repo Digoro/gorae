@@ -40,6 +40,12 @@ pub struct ContainerRow {
     pub ports: String,
     /// `2시간 전`
     pub created: String,
+    /// compose 프로젝트 이름(`com.docker.compose.project` 라벨). compose가 만든 컨테이너가 아니면 None
+    pub project: Option<String>,
+    /// compose 서비스 이름(`com.docker.compose.service` 라벨)
+    pub service: Option<String>,
+    /// 호스트에 게시된 TCP 포트(브라우저로 열 수 있는 후보). 작은 번호순
+    pub port_links: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,6 +104,8 @@ pub struct ContainerDetail {
     pub ports: Vec<PortView>,
     pub mounts: Vec<MountView>,
     pub env: Vec<EnvVar>,
+    /// 같은 컨테이너를 다시 만드는 `docker run` 한 줄(비밀 환경 변수 값은 가린다)
+    pub run_command: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -246,6 +254,59 @@ pub fn split_repo_tag(reference: &str) -> (String, String) {
         }
         None => (reference.to_string(), "latest".to_string()),
     }
+}
+
+/// 호스트에 게시된 TCP 포트 번호(중복 제거, 오름차순). 브라우저로 열 수 있는 후보다.
+pub fn published_tcp_ports(ports: &[(Option<u16>, u16, String)]) -> Vec<u16> {
+    let mut v: Vec<u16> = ports.iter().filter(|(p, _, proto)| p.is_some() && (proto == "tcp" || proto.is_empty())).filter_map(|(p, _, _)| *p).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,+%".contains(c)) {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    }
+}
+
+/// 컨테이너를 다시 만드는 `docker run` 한 줄. 이미지 기본 명령은 따로 적지 않는다.
+/// `ports`는 (호스트 IP, 호스트 포트, `80/tcp`) 목록이다. 비밀로 판별된 환경 변수의 값은 `<비밀값>`으로 둔다.
+pub fn build_run_command(
+    name: &str,
+    image: &str,
+    restart_policy: &str,
+    ports: &[(String, String, String)],
+    mounts: &[MountView],
+    env: &[EnvVar],
+) -> String {
+    let mut parts: Vec<String> = vec!["docker run -d".into()];
+    if !name.is_empty() {
+        parts.push(format!("--name {}", shell_quote(name)));
+    }
+    if !restart_policy.is_empty() && restart_policy != "no" {
+        parts.push(format!("--restart {}", shell_quote(restart_policy)));
+    }
+    for (ip, host_port, container_port) in ports {
+        let ip = if ip.is_empty() || ip == "0.0.0.0" { String::new() } else { format!("{ip}:") };
+        let cp = container_port.strip_suffix("/tcp").unwrap_or(container_port);
+        parts.push(format!("-p {}", shell_quote(&format!("{ip}{host_port}:{cp}"))));
+    }
+    for m in mounts {
+        if m.kind != "bind" && m.kind != "volume" {
+            continue;
+        }
+        let ro = if m.read_only { ":ro" } else { "" };
+        parts.push(format!("-v {}", shell_quote(&format!("{}:{}{ro}", m.source, m.destination))));
+    }
+    for e in env {
+        let value = if e.secret { "<비밀값>" } else { &e.value };
+        parts.push(format!("-e {}", shell_quote(&format!("{}={value}", e.key))));
+    }
+    parts.push(shell_quote(image));
+    parts.join(" ")
 }
 
 /// 목록의 포트 칸. 게시된 포트만 `공개→내부`로 보이고, IPv4/IPv6 중복은 한 번만 보인다.
@@ -578,5 +639,43 @@ mod tests {
     fn port_binding_text() {
         assert_eq!(format_port_binding("127.0.0.1", "8080", "80/tcp"), "127.0.0.1:8080 → 80/tcp");
         assert_eq!(format_port_binding("", "8080", "80/tcp"), "0.0.0.0:8080 → 80/tcp");
+    }
+
+    #[test]
+    fn published_tcp_ports_are_sorted_and_deduped() {
+        let p = vec![
+            (Some(8443), 443, "tcp".to_string()),
+            (Some(8080), 80, "tcp".to_string()),
+            (Some(8080), 80, "tcp".to_string()), // IPv6 중복
+            (Some(5353), 53, "udp".to_string()),
+            (None, 9000, "tcp".to_string()),
+        ];
+        assert_eq!(published_tcp_ports(&p), vec![8080, 8443]);
+        assert!(published_tcp_ports(&[]).is_empty());
+    }
+
+    #[test]
+    fn builds_run_command() {
+        let mounts = vec![
+            MountView { kind: "bind".into(), source: "/mnt/c/Users/me/한글 폴더".into(), destination: "/data".into(), read_only: false },
+            MountView { kind: "volume".into(), source: "pgdata".into(), destination: "/var/lib/postgresql/data".into(), read_only: true },
+            MountView { kind: "tmpfs".into(), source: "".into(), destination: "/tmp".into(), read_only: false },
+        ];
+        let env = vec![
+            EnvVar { key: "MODE".into(), value: "dev".into(), secret: false },
+            EnvVar { key: "DB_PASSWORD".into(), value: "hunter2".into(), secret: true },
+            EnvVar { key: "MSG".into(), value: "hello world".into(), secret: false },
+        ];
+        let ports = vec![("0.0.0.0".to_string(), "8080".to_string(), "80/tcp".to_string()), ("127.0.0.1".to_string(), "5432".to_string(), "5432/tcp".to_string())];
+        let cmd = build_run_command("web", "nginx:1.27", "unless-stopped", &ports, &mounts, &env);
+        assert_eq!(
+            cmd,
+            "docker run -d --name web --restart unless-stopped -p 8080:80 -p 127.0.0.1:5432:5432 \
+             -v \"/mnt/c/Users/me/한글 폴더:/data\" -v pgdata:/var/lib/postgresql/data:ro \
+             -e MODE=dev -e \"DB_PASSWORD=<비밀값>\" -e \"MSG=hello world\" nginx:1.27"
+                .replace(" \\\n             ", " ")
+        );
+        assert!(!cmd.contains("hunter2"));
+        assert_eq!(build_run_command("", "alpine", "no", &[], &[], &[]), "docker run -d alpine");
     }
 }

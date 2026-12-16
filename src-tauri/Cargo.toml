@@ -19,7 +19,7 @@ toml = "1.2.3"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Threading"] }
 
 [profile.release]
 # opt-level "z" 확정(2026-12-15): exe 5.14 MB. 3은 8.80 MB(+71%). 앱이 I/O 대기형이고 유휴 CPU가 0이라 크기를 택했다(실행 속도 차이는 측정하지 않음).

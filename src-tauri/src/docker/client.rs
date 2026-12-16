@@ -8,7 +8,8 @@ use bollard::API_DEFAULT_VERSION;
 use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::query_parameters::{
-    ListContainersOptionsBuilder, ListImagesOptionsBuilder, LogsOptionsBuilder, RestartContainerOptionsBuilder,
+    CreateImageOptionsBuilder, ListContainersOptionsBuilder, ListImagesOptionsBuilder, LogsOptionsBuilder,
+    PruneImagesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, RestartContainerOptionsBuilder,
     StatsOptionsBuilder, StopContainerOptionsBuilder,
 };
 use futures_util::{Stream, StreamExt};
@@ -48,6 +49,16 @@ impl From<bollard::errors::Error> for DockerError {
 }
 
 pub type Result<T> = std::result::Result<T, DockerError>;
+
+/// 이미지 받기 스트림의 한 줄.
+#[derive(Debug, Clone, Default)]
+pub struct PullStep {
+    pub id: Option<String>,
+    pub status: Option<String>,
+    pub current: Option<i64>,
+    pub total: Option<i64>,
+    pub error: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct EngineVersion {
@@ -99,7 +110,11 @@ impl DockerApi {
                     .map(|p| (p.public_port, p.private_port, enum_str(&p.typ)))
                     .collect();
                 let image = c.image.unwrap_or_default();
+                let labels = c.labels.unwrap_or_default();
                 ContainerRow {
+                    project: labels.get("com.docker.compose.project").filter(|s| !s.is_empty()).cloned(),
+                    service: labels.get("com.docker.compose.service").filter(|s| !s.is_empty()).cloned(),
+                    port_links: published_tcp_ports(&ports),
                     short_id: short_id(&id),
                     name: container_name(&c.names.unwrap_or_default()),
                     // 태그가 없어진 이미지는 `sha256:...`로 오므로 짧게 줄인다.
@@ -176,6 +191,8 @@ impl DockerApi {
             .unwrap_or_default();
 
         let mut ports: Vec<PortView> = Vec::new();
+        // (호스트 IP, 호스트 포트, `80/tcp`): run 명령을 만들 때 쓴다
+        let mut bindings: Vec<(String, String, String)> = Vec::new();
         if let Some(map) = &net.ports {
             let mut keys: Vec<_> = map.keys().cloned().collect();
             keys.sort();
@@ -187,12 +204,20 @@ impl DockerApi {
                         && map[&k].clone().unwrap_or_default().iter().any(|o| o.host_ip.as_deref() == Some("0.0.0.0") && o.host_port == b.host_port);
                     if !dup_v6 && !ports.iter().any(|p| p.text == text) {
                         ports.push(PortView { text });
+                        bindings.push((b.host_ip.clone().unwrap_or_default(), b.host_port.clone().unwrap_or_default(), k.clone()));
                     }
                 }
             }
         }
 
-        let mounts = c
+        // 이미지가 기본으로 넣는 환경 변수(PATH, NGINX_VERSION 등)는 run 명령에서 뺀다.
+        let image_env: HashSet<String> = match c.image.as_deref() {
+            Some(img) => self.docker.inspect_image(img, None::<bollard::query_parameters::InspectImageOptions>).await.ok().and_then(|i| i.config).and_then(|c| c.env).unwrap_or_default().into_iter().collect(),
+            None => HashSet::new(),
+        };
+        let own_env: Vec<String> = cfg.env.clone().unwrap_or_default().into_iter().filter(|e| !image_env.contains(e)).collect();
+
+        let mounts: Vec<MountView> = c
             .mounts
             .unwrap_or_default()
             .into_iter()
@@ -203,7 +228,15 @@ impl DockerApi {
             })
             .collect();
 
+        let name = c.name.as_deref().map(|n| n.trim_start_matches('/').to_string()).unwrap_or_default();
+        let restart_policy = {
+            let n = enum_str(&host.restart_policy.as_ref().and_then(|p| p.name));
+            if n.is_empty() { "no".to_string() } else { n }
+        };
+        let run_command = build_run_command(&name, cfg.image.as_deref().unwrap_or_default(), &restart_policy, &bindings, &mounts, &parse_env(&own_env));
+
         Ok(ContainerDetail {
+            run_command,
             short_id: short_id(&full_id),
             name: c.name.as_deref().map(|n| n.trim_start_matches('/').to_string()).unwrap_or_default(),
             image: cfg.image.clone().unwrap_or_default(),
@@ -238,6 +271,49 @@ impl DockerApi {
     pub async fn restart_container(&self, id: &str) -> Result<()> {
         let opts = RestartContainerOptionsBuilder::default().t(STOP_TIMEOUT_SECS).build();
         self.docker.restart_container(id, Some(opts)).await?;
+        Ok(())
+    }
+
+    /// 컨테이너를 지운다. `force`면 실행 중이어도 강제로 멈추고 지운다. 익명 볼륨은 함께 지우지 않는다(데이터 보존).
+    pub async fn remove_container(&self, id: &str, force: bool) -> Result<()> {
+        let opts = RemoveContainerOptionsBuilder::default().force(force).v(false).build();
+        self.docker.remove_container(id, Some(opts)).await?;
+        Ok(())
+    }
+
+    /// 이미지를 지운다. 사용 중이면 엔진이 거절한다(`force`로 태그만 떼는 동작은 쓰지 않는다).
+    pub async fn remove_image(&self, id: &str, force: bool) -> Result<()> {
+        let opts = RemoveImageOptionsBuilder::default().force(force).noprune(false).build();
+        self.docker.remove_image(id, Some(opts), None).await?;
+        Ok(())
+    }
+
+    /// 태그가 없는 이미지(dangling)를 모두 지우고 돌려받은 바이트 수를 돌려준다.
+    pub async fn prune_dangling_images(&self) -> Result<u64> {
+        let filters = HashMap::from([("dangling", vec!["true"])]);
+        let opts = PruneImagesOptionsBuilder::default().filters(&filters).build();
+        let r = self.docker.prune_images(Some(opts)).await?;
+        Ok(r.space_reclaimed.unwrap_or(0).max(0) as u64)
+    }
+
+    /// 이미지를 받으면서 줄마다 `on_step`을 부른다. `on_step`이 false를 돌려주면(화면이 닫힘) 멈춘다.
+    /// 엔진이 중간에 보낸 오류는 `PullStep::error`로 전달된다.
+    pub async fn pull_image(&self, name: &str, tag: &str, mut on_step: impl FnMut(PullStep) -> bool) -> Result<()> {
+        let opts = CreateImageOptionsBuilder::default().from_image(name).tag(tag).build();
+        let mut s = self.docker.create_image(Some(opts), None, None);
+        while let Some(item) = s.next().await {
+            let i = item?;
+            let step = PullStep {
+                id: i.id,
+                status: i.status,
+                current: i.progress_detail.as_ref().and_then(|p| p.current),
+                total: i.progress_detail.as_ref().and_then(|p| p.total),
+                error: i.error_detail.and_then(|e| e.message),
+            };
+            if !on_step(step) {
+                break;
+            }
+        }
         Ok(())
     }
 

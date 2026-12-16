@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod model;
+pub mod pull;
 pub mod watch;
 
 pub use client::{DockerApi, DockerError};
