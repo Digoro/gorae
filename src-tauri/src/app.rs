@@ -102,6 +102,8 @@ pub struct Settings {
     pub data_free: Option<u64>,
     /// data_dir이 Windows가 설치된 드라이브에 있는지
     pub data_on_system_drive: bool,
+    /// 이 실행 파일의 버전. 엔진이 꺼져 있어도 알 수 있어야 한다(정보 화면).
+    pub app_version: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -552,6 +554,7 @@ fn settings_of(state: &AppState) -> Settings {
         data_size: state.engine.data_size(),
         data_free: engine::free_space(&dir),
         data_on_system_drive: on_system,
+        app_version: env!("CARGO_PKG_VERSION"),
     }
 }
 

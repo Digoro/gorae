@@ -223,7 +223,7 @@ export function SettingsPage() {
         <NetworkSection onError={setError} />
 
         <Section title="정보">
-          <div className="kv"><span className="k">Gorae 버전</span><span className="mono">{overview?.app_version ?? "0.1.0"}</span></div>
+          <div className="kv"><span className="k">Gorae 버전</span><span className="mono">{s?.app_version ?? overview?.app_version ?? "—"}</span></div>
           <div className="kv"><span className="k">Docker Engine</span><span className="mono">{running && overview?.engine_version ? overview.engine_version : "—"}</span></div>
           <div className="kv">
             <span><div>로그 폴더</div><div className="hint mono break-all">{overview?.log_dir ?? "%LOCALAPPDATA%\\gorae\\logs"}</div></span>

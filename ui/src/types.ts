@@ -38,6 +38,7 @@ export interface Overview { engine_version: string; memory_bytes: number | null;
 export interface Settings {
   theme: "dark" | "light"; autostart: boolean; tray_on_close: boolean;
   data_dir: string; data_size: number | null; data_free: number | null; data_on_system_drive: boolean;
+  app_version: string;
 }
 export interface Drive { letter: string; path: string; free: number; system: boolean }
 export interface Integration {
