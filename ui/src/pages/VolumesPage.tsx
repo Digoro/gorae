@@ -72,10 +72,10 @@ export function VolumesPage() {
 
             <section className="card flex flex-wrap items-center gap-3 p-4" aria-label="볼륨 안내">
               <p className="min-w-[260px] flex-1 text-[13px]" style={{ color: "var(--muted)" }}>
-                볼륨은 컨테이너를 지워도 남는 데이터 저장소입니다(DB 데이터 등). 볼륨을 삭제하면 안의 데이터가 사라지며 되돌릴 수 없습니다.
+                컨테이너를 지워도 남는 데이터 저장소입니다. 삭제하면 복구할 수 없습니다.
               </p>
               <button className="btn" disabled={busy || strayCount === 0} style={{ opacity: busy || strayCount === 0 ? 0.5 : 1 }} onClick={() => setConfirmPrune(true)} title="어떤 컨테이너도 쓰지 않는 익명 볼륨만 지웁니다. 이름 있는 볼륨은 지우지 않습니다.">
-                쓰이지 않는 익명 볼륨 정리{strayCount > 0 ? ` (${strayCount})` : ""}
+                볼륨 정리{strayCount > 0 ? ` (${strayCount})` : ""}
               </button>
             </section>
 
@@ -113,9 +113,6 @@ export function VolumesPage() {
               {volumes.length > 0 && shown.length === 0 && (
                 <div className="px-4 py-9 text-center" style={{ color: "var(--muted)" }}>'{query}'와 일치하는 볼륨이 없습니다</div>
               )}
-              <div className="border-t px-4 py-2.5 text-xs" style={{ borderColor: "var(--line)", color: "var(--subtle)" }}>
-                {shown.length}개 표시 · 전체 {volumes.length}개
-              </div>
             </section>
           </>
         )}

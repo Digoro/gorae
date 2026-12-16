@@ -125,8 +125,8 @@ export function ImagesPage() {
                   <Download size={15} aria-hidden="true" />
                   {pulling ? "받는 중…" : "받기"}
                 </button>
-                <button type="button" className="btn" onClick={() => void prune()} disabled={busy || pulling || !hasDangling} style={{ opacity: busy || pulling || !hasDangling ? 0.5 : 1 }} title="태그가 없는 이미지(<none>)를 모두 지웁니다">
-                  태그 없는 이미지 정리
+                <button type="button" className="btn" onClick={() => void prune()} disabled={busy || pulling || !hasDangling} style={{ opacity: busy || pulling || !hasDangling ? 0.5 : 1 }} title="태그가 없는 이미지(<none>)를 모두 지웁니다. 컨테이너가 쓰는 이미지는 지우지 않습니다.">
+                  이미지 정리
                 </button>
               </form>
               {pull && pulling && (
@@ -173,9 +173,6 @@ export function ImagesPage() {
               {images.rows.length > 0 && shown.length === 0 && (
                 <div className="px-4 py-9 text-center" style={{ color: "var(--muted)" }}>'{query}'와 일치하는 이미지가 없습니다</div>
               )}
-              <div className="border-t px-4 py-2.5 text-xs" style={{ borderColor: "var(--line)", color: "var(--subtle)" }}>
-                {shown.length}개 표시 · 전체 {images.rows.length}개
-              </div>
             </section>
           </>
         )}

@@ -174,10 +174,6 @@ export function ContainersPage() {
               {containers.length > 0 && shown.length === 0 && (
                 <div className="px-4 py-9 text-center" style={{ color: "var(--muted)" }}>'{query}'와 일치하는 컨테이너가 없습니다</div>
               )}
-              <div className="flex flex-wrap justify-between gap-2 border-t px-4 py-2.5 text-xs" style={{ borderColor: "var(--line)", color: "var(--subtle)" }}>
-                <span>{shown.length}개 표시 · 전체 {containers.length}개</span>
-                <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--ok)" }} />이벤트 구독 중 · 변경 시 자동 갱신</span>
-              </div>
             </section>
           </>
         )}
