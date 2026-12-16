@@ -658,6 +658,70 @@ pub fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// 설정 › 정보의 "진단 정보 복사" 내용. 개인정보(프록시 자격 증명, Windows 사용자 이름)는 가린다.
+#[tauri::command]
+pub async fn diagnostics(state: State<'_, AppState>) -> Result<String, String> {
+    use crate::diagnostics as d;
+    let cfg = state.config.lock().unwrap().clone();
+    let engine_cfg = state.engine.config();
+    let dto = engine_dto(&state.engine.state(), engine_cfg.port);
+
+    let mut engine = format!("상태: {}", dto.kind);
+    if !dto.progress.is_empty() {
+        engine.push_str(&format!(" ({})", dto.progress));
+    }
+    if let Some(e) = &dto.error {
+        engine.push_str(&format!("\n오류: {}\n힌트: {}\n상세: {}", e.title, e.hint, e.detail));
+    }
+    engine.push_str(&format!("\n포트: 127.0.0.1:{}", engine_cfg.port));
+    if let Ok(api) = api(&state) {
+        match api.version().await {
+            Ok(v) => engine.push_str(&format!("\nDocker Engine: {} (API {})", v.version, v.api_version)),
+            Err(e) => engine.push_str(&format!("\nDocker Engine 버전 조회 실패: {}", e.message)),
+        }
+    }
+
+    let proxy = |s: &str| if s.trim().is_empty() { "없음".to_string() } else { s.trim().to_string() };
+    let settings = format!(
+        "데이터 폴더: {}\n테마: {}\n자동 시작: {} / 창을 닫아도 트레이 유지: {} / docker 연동: {}\nHTTP 프록시: {}\nHTTPS 프록시: {}\nNO_PROXY: {}\n사내 CA: {}",
+        state.engine.data_dir().display(),
+        cfg.theme,
+        cfg.autostart,
+        cfg.tray_on_close,
+        cfg.docker_integration,
+        proxy(&cfg.http_proxy),
+        proxy(&cfg.https_proxy),
+        proxy(&cfg.no_proxy),
+        cfg.ca_cert.as_ref().map_or("없음".to_string(), |p| p.display().to_string()),
+    );
+
+    let wsl_text = |r: Result<engine::wsl::WslOutput, engine::error::EngineError>| match r {
+        Ok(o) => o.message(),
+        Err(e) => format!("(실행 실패: {})", e.detail),
+    };
+    let wsl_version = wsl_text(engine::wsl::run(["--version"], std::time::Duration::from_secs(20)).await);
+    let wsl_list = wsl_text(engine::wsl::run(["-l", "-v"], std::time::Duration::from_secs(20)).await);
+
+    let log_dir = config::paths::log_dir();
+    let gorae_log = d::latest_gorae_log(&log_dir)
+        .map(|p| format!("{}\n{}", p.display(), d::tail_of_file(&p, 60)))
+        .unwrap_or_else(|| "(로그 파일 없음)".to_string());
+    let dockerd_log = d::tail_of_file(&log_dir.join("dockerd.log"), 40);
+
+    let text = d::assemble(&[
+        ("Gorae", format!("버전 {}", env!("CARGO_PKG_VERSION"))),
+        ("Windows", d::windows_version().await),
+        ("엔진", engine),
+        ("설정", settings),
+        ("wsl --version", wsl_version),
+        ("wsl -l -v", wsl_list),
+        ("gorae.log (끝부분)", gorae_log),
+        ("dockerd.log (끝부분)", dockerd_log),
+    ]);
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    Ok(d::sanitize(&text, &user))
+}
+
 #[tauri::command]
 pub fn open_log_dir() -> Result<(), String> {
     let dir = config::paths::log_dir();

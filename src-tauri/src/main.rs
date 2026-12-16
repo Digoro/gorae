@@ -68,6 +68,7 @@ fn main() {
             app::clean_disk,
             app::reset_engine,
             app::open_log_dir,
+            app::diagnostics,
             app::quit_app,
             app::get_integration,
             app::set_integration,

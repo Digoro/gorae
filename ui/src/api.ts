@@ -23,6 +23,7 @@ export const api = {
   moveData: (path: string) => invoke<string>("move_data", { path }),
   cleanDisk: () => invoke<CleanResult>("clean_disk"),
   resetEngine: () => invoke<void>("reset_engine"),
+  diagnostics: () => invoke<string>("diagnostics"),
   openLogDir: () => invoke<void>("open_log_dir"),
   getSetup: () => invoke<boolean>("get_setup"),
   setupInstall: (path: string, integration: boolean) => invoke<void>("setup_install", { path, integration }),

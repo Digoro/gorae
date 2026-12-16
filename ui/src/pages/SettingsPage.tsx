@@ -229,6 +229,7 @@ export function SettingsPage() {
             <span><div>로그 폴더</div><div className="hint mono break-all">{overview?.log_dir ?? "%LOCALAPPDATA%\\gorae\\logs"}</div></span>
             <button className="btn" style={{ padding: "6px 12px", fontSize: 13 }} onClick={() => void api.openLogDir().catch((e) => setError(errorText(e)))}>폴더 열기</button>
           </div>
+          <DiagnosticsRow onError={setError} />
         </Section>
 
         <Section title="위험 영역">
@@ -252,6 +253,56 @@ export function SettingsPage() {
           </div>
         </Section>
       </main>
+    </>
+  );
+}
+
+/** 문제를 알릴 때 붙여 넣을 진단 정보를 클립보드로 복사한다. 클립보드를 못 쓰면 텍스트 상자로 보여 준다. */
+function DiagnosticsRow({ onError }: { onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [text, setText] = useState<string | null>(null);
+
+  const copy = async () => {
+    setBusy(true);
+    setCopied(false);
+    setText(null);
+    try {
+      const t = await api.diagnostics();
+      try {
+        await navigator.clipboard.writeText(t);
+        setCopied(true);
+      } catch {
+        setText(t);
+      }
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="kv">
+        <span>
+          <div>진단 정보</div>
+          <div className="hint">버전, WSL 상태, 엔진 상태, 최근 로그를 한 번에 복사합니다. 프록시 자격 증명과 Windows 사용자 이름은 가립니다.</div>
+        </span>
+        <button className="btn" style={{ padding: "6px 12px", fontSize: 13, opacity: busy ? 0.6 : 1 }} onClick={() => void copy()} disabled={busy}>
+          {busy ? "모으는 중…" : copied ? "복사했습니다" : "복사"}
+        </button>
+      </div>
+      {text !== null && (
+        <textarea
+          readOnly
+          aria-label="진단 정보"
+          className="mono"
+          style={{ width: "100%", height: 180, fontSize: 12, background: "var(--inset)", color: "var(--fg)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+          value={text}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
     </>
   );
 }
