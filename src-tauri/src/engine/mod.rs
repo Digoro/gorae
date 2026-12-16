@@ -223,14 +223,25 @@ impl Engine {
         self.set_state(EngineState::Starting(StartPhase::WaitingForEngine));
         let deadline = Instant::now() + cfg.start_timeout;
         let mut exit_rx = daemon.exit_receiver();
+        let started = Instant::now();
+        let mut attempt = 0u32;
+        let mut last_reason = String::new();
         loop {
             if let Some(exit) = exit_rx.borrow().clone() {
                 return Err(exit.to_error());
             }
             // 시도당 제한은 넉넉히 둔다: 보안 프로그램이 있는 PC에서는 wsl.exe 한 번 실행에 3~7초가 걸려,
             // 3초로 끊으면 매번 처음부터 다시 시작해 영영 성공하지 못한다(실측).
-            if ping::ping_once(cfg.port, Duration::from_secs(30)).await {
-                return Ok(Running { daemon, relay });
+            attempt += 1;
+            match ping::ping_diag(cfg.port, Duration::from_secs(30)).await {
+                Ok(()) => return Ok(Running { daemon, relay }),
+                Err(reason) => {
+                    // 같은 이유가 계속되면 20번에 한 번만 남긴다.
+                    if reason != last_reason || attempt % 20 == 0 {
+                        tracing::info!(attempt, elapsed_s = started.elapsed().as_secs(), %reason, "엔진 응답 확인 실패");
+                    }
+                    last_reason = reason;
+                }
             }
             if Instant::now() >= deadline {
                 daemon.kill().await;
@@ -240,6 +251,9 @@ impl Engine {
                     .map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(1500)..]).trim().to_string())
                     .unwrap_or_default();
                 let mut detail = format!("{}초 동안 /_ping 응답 없음", cfg.start_timeout.as_secs());
+                if !last_reason.is_empty() {
+                    detail.push_str(&format!("\n마지막 확인 결과({}번째 시도): {}", attempt, last_reason));
+                }
                 if !tail.is_empty() {
                     detail.push_str("\ndockerd 로그 끝:\n");
                     detail.push_str(&tail);

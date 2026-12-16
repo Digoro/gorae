@@ -1,13 +1,13 @@
-﻿//! Windows 127.0.0.1:<port> ??諛고룷????dockerd ?좊땳???뚯폆 以묎퀎.
+﻿//! Windows 127.0.0.1:<port> → 배포판 안 dockerd 유닉스 소켓 중계.
 //!
-//! WSL??localhost ?ъ썙??wslrelay)? TCP half-close瑜?吏?먰븯吏 ?딆븘 `docker run`/`exec` 異쒕젰???щ씪吏꾨떎.
-//! (docs/rootfs.md 李멸퀬) 洹몃옒??Gorae媛 Windows 履??ы듃瑜?吏곸젒 ?닿퀬, ?곌껐留덈떎
-//! `wsl.exe --exec socat - UNIX-CONNECT:/var/run/docker.sock`???쒖??낆텧?μ쑝濡??뉖뒗??
-//! ?대씪?댁뼵?멸? ?≪떊???レ쑝硫?socat??stdin留??リ퀬, ?붿쭊 ?묐떟? ?앷퉴吏 ?꾨떖?쒕떎.
+//! WSL의 localhost 포워딩(wslrelay)은 TCP half-close를 지원하지 않아 `docker run`/`exec` 출력이 잘린다.
+//! (docs/rootfs.md 참고) 그래서 Gorae가 Windows 쪽 포트를 직접 열고, 연결마다
+//! `wsl.exe --exec /usr/local/bin/gorae-relay`를 자식 프로세스로 띄워 `/var/run/docker.sock`에 잇는다.
+//! 클라이언트가 송신을 닫으면 중계는 소켓의 쓰기 쪽만 닫고, 엔진 응답은 끝까지 전달한다.
 //!
-//! wsl.exe ?ㅽ뻾???곌껐??~100ms媛 嫄몃━誘濡? 誘몃━ ?꾩썙 ???곌껐 ????대떎.
-//! ?? ?곌껐??爰쇰궡 ???뚮쭔 ?ㅼ떆 梨꾩슦怨??좏쑕 ???꾨줈?몄뒪瑜??덈줈 ?꾩슦吏 ?딆쓬),
-//! ?ㅻ옒???곌껐? dockerd媛 ?リ린 ?꾩뿉 踰꾨┛??
+//! wsl.exe 실행에 연결마다 ~100ms가 걸리므로 미리 띄워 둔 연결 풀을 쓴다.
+//! 풀은 연결을 꺼낼 때만 다시 채우고(유휴 중 프로세스를 새로 띄우지 않음),
+//! 오래된 연결은 dockerd가 닫기 전에 버린다.
 
 use std::collections::VecDeque;
 use std::process::Stdio;
@@ -15,23 +15,24 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::Child;
+use tokio::process::{Child, ChildStderr};
 use tokio::task::JoinSet;
 
 use super::error::{EngineError, ErrorKind};
 use super::wsl;
 
-/// 諛고룷????以묎퀎湲?tools/gorae-relay). ?몄옄 ?놁씠 /var/run/docker.sock???곌껐?쒕떎.
-/// socat ????곕뒗 ?댁쑀: wsl.exe???꾨줈?몄뒪媛 ?앸굹??stdout EOF瑜??꾨떖?섎뒗?? socat? ?붿쭊??癒쇱? ?レ븘??/// stdin???대젮 ?덉쑝硫??앸굹吏 ?딆븘 `docker run -i`媛 硫덉텣?? gorae-relay???붿쭊???レ쑝硫?諛붾줈 ?앸궃?? (docs/rootfs.md)
+/// 배포판 안 중계기(tools/gorae-relay). 인자 없이 /var/run/docker.sock에 연결한다.
+/// socat 대신 쓰는 이유: wsl.exe는 프로세스가 끝나야 stdout EOF를 전달하는데, socat은 엔진이 먼저 닫아도
+/// stdin이 열려 있으면 끝나지 않아 `docker run -i`가 멈춘다. gorae-relay는 엔진이 닫으면 바로 끝난다. (docs/rootfs.md)
 const RELAY_PROGRAM: &str = "/usr/local/bin/gorae-relay";
 
 #[derive(Debug, Clone, Copy)]
 pub struct PoolOptions {
-    /// 誘몃━ ?꾩썙 ???곌껐 ??
+    /// 미리 띄워 둘 연결 수.
     pub size: usize,
-    /// ? ?곌껐??理쒕? ?좏쑕 ?쒓컙. dockerd媛 ?붿껌 ?녿뒗 ?곌껐???リ린 ?꾩뿉 踰꾨젮???쒕떎.
+    /// 풀 연결의 최대 유휴 시간. dockerd가 요청 없는 연결을 닫기 전에 버려야 한다.
     pub max_idle: Duration,
 }
 
@@ -41,7 +42,7 @@ impl Default for PoolOptions {
     }
 }
 
-/// ?ㅽ뻾 以묒씤 以묎퀎. drop?섍굅??`stop()`?섎㈃ 由ъ뒪?덉? 紐⑤뱺 ?곌껐???ル뒗??
+/// 실행 중인 중계. drop하거나 `stop()`하면 리스너와 모든 연결을 닫는다.
 pub struct Relay {
     port: u16,
     pool: Arc<Pool>,
@@ -49,13 +50,13 @@ pub struct Relay {
 }
 
 impl Relay {
-    /// 127.0.0.1:<port>??由ъ뒯???쒖옉?쒕떎. ?? 爰쇱쭊 ?곹깭濡??쒖옉?쒕떎(?붿쭊??????`enable_pool`).
+    /// 127.0.0.1:<port>에 리스너를 시작한다. 풀은 꺼진 상태로 시작한다(엔진이 뜬 뒤 `enable_pool`).
     pub async fn start(port: u16, pool_options: PoolOptions) -> Result<Self, EngineError> {
         let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| bind_error(port, &e))?;
         let pool = Arc::new(Pool::new(pool_options));
         let accept_pool = pool.clone();
         let accept_task = tokio::spawn(async move { accept_loop(listener, accept_pool).await });
-        tracing::info!(port, "以묎퀎 ?쒖옉");
+        tracing::info!(port, "중계 시작");
         Ok(Self { port, pool, accept_task })
     }
 
@@ -63,13 +64,13 @@ impl Relay {
         self.port
     }
 
-    /// ?붿쭊???묐떟?섍린 ?쒖옉???????耳좊떎. (?붿쭊???④린 ?꾩뿉 誘몃━ ?꾩슫 ?곌껐? 諛붾줈 ?ㅽ뙣?섎?濡?
+    /// 엔진이 응답하기 시작한 뒤에 켠다. (엔진이 뜨기 전에 미리 띄운 연결은 바로 실패하므로)
     pub fn enable_pool(&self) {
         self.pool.enabled.store(true, Ordering::SeqCst);
         Pool::refill(&self.pool);
     }
 
-    /// ????湲?以묒씤 ?곌껐 ??吏꾨떒/?뚯뒪?몄슜).
+    /// 풀에 대기 중인 연결 수(진단/테스트용).
     pub fn pooled(&self) -> usize {
         self.pool.entries.lock().unwrap().len()
     }
@@ -81,20 +82,20 @@ impl Relay {
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        // accept 猷⑦봽瑜?硫덉텛硫?洹??덉쓽 JoinSet??drop?섏뼱 吏꾪뻾 以묒씤 ?곌껐 ?묒뾽??紐⑤몢 以묐떒?쒕떎.
-        // ?먯떇 ?꾨줈?몄뒪??kill_on_drop?쇰줈 ?뺣━?쒕떎.
+        // accept 루프를 멈추면 그 안의 JoinSet이 drop되어 진행 중인 연결 작업이 모두 중단된다.
+        // 자식 프로세스는 kill_on_drop으로 정리된다.
         self.accept_task.abort();
         self.pool.close();
-        tracing::info!(port = self.port, "以묎퀎 以묒?");
+        tracing::info!(port = self.port, "중계 중지");
     }
 }
 
 fn bind_error(port: u16, e: &std::io::Error) -> EngineError {
     match e.kind() {
         std::io::ErrorKind::AddrInUse => EngineError::new(ErrorKind::PortInUse(port), e.to_string()),
-        // WSAEACCES(10013): Hyper-V ?깆씠 ?덉빟???ы듃 踰붿쐞
+        // WSAEACCES(10013): Hyper-V 등이 예약한 포트 범위
         std::io::ErrorKind::PermissionDenied => EngineError::new(ErrorKind::PortReserved(port), e.to_string()),
-        _ => EngineError::new(ErrorKind::Other, format!("127.0.0.1:{port} 由ъ뒯 ?ㅽ뙣: {e}")),
+        _ => EngineError::new(ErrorKind::Other, format!("127.0.0.1:{port} 리스너 실패: {e}")),
     }
 }
 
@@ -110,17 +111,17 @@ async fn accept_loop(listener: TcpListener, pool: Arc<Pool>) {
                     conns.spawn(async move {
                         let id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
                         if let Err(e) = handle_connection(sock, pool, id).await {
-                            tracing::debug!(id, error = %e, "以묎퀎 ?곌껐 ?ㅻ쪟");
+                            tracing::warn!(id, error = %e, "중계 연결 오류");
                         }
                     });
                 }
                 Err(e) => {
-                    // ?쇱떆???ㅻ쪟(由ъ냼??遺議??????좉퉸 ?ш퀬 怨꾩냽?쒕떎.
-                    tracing::warn!(error = %e, "accept ?ㅽ뙣");
+                    // 일시적 오류(리소스 부족 등)는 잠깐 쉬고 계속한다.
+                    tracing::warn!(error = %e, "accept 실패");
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },
-            // ?앸궃 ?곌껐 ?묒뾽??嫄곕뫊??JoinSet??而ㅼ?吏 ?딄쾶 ?쒕떎.
+            // 끝난 연결 작업을 거두어 JoinSet이 커지지 않게 한다.
             Some(_) = conns.join_next(), if !conns.is_empty() => {}
         }
     }
@@ -132,36 +133,65 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
     let (mut child, pooled) = Pool::take(&pool)?;
     let mut cin = child.stdin.take().expect("stdin piped");
     let mut cout = child.stdout.take().expect("stdout piped");
+    let cerr = child.stderr.take();
     let (mut rd, mut wr) = sock.into_split();
 
-    // ?대씪?댁뼵?????붿쭊. ?대씪?댁뼵?멸? ?≪떊???レ쑝硫?EOF) ?먯떇 stdin留??ル뒗??half-close 蹂댁〈).
+    // 클라이언트 → 엔진. 클라이언트가 송신을 닫으면(EOF) 자식 stdin만 닫는다(half-close 보존).
     let up = async move {
         let r = tokio::io::copy(&mut rd, &mut cin).await;
         let _ = cin.shutdown().await;
         drop(cin);
         r
     };
-    // ?붿쭊 ???대씪?댁뼵?? ?붿쭊 履쎌씠 ?앸굹硫??대씪?댁뼵?몃줈 FIN??蹂대궦??
+    // 엔진 → 클라이언트. 엔진 쪽이 끝나면 클라이언트로 FIN을 보낸다.
     let down = async move {
         let r = tokio::io::copy(&mut cout, &mut wr).await;
         let _ = wr.shutdown().await;
         r
     };
     let (u, d) = tokio::join!(up, down);
-    // ?묒そ???앸굹硫??먯떇? 怨?醫낅즺?쒕떎. ?⑥븘 ?덉쑝硫??뺣━?쒕떎.
-    if tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill().await;
+    // 양쪽이 끝나면 자식은 곧 종료한다. 남아 있으면 정리한다.
+    let status = match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+        Ok(Ok(status)) => Some(status),
+        _ => {
+            let _ = child.kill().await;
+            None
+        }
+    };
+    let sent = u.as_ref().copied().unwrap_or(0);
+    let received = d.as_ref().copied().unwrap_or(0);
+    let stderr = read_stderr(cerr).await;
+    let ms = t0.elapsed().as_millis() as u64;
+    // 엔진에서 한 바이트도 못 받았거나 중계기가 오류를 출력했으면 원인을 남긴다(평소에는 조용).
+    if received == 0 || !stderr.is_empty() {
+        tracing::warn!(
+            id, pooled, sent, received, ms,
+            exit = ?status.and_then(|s| s.code()),
+            stderr = %stderr,
+            up_err = ?u.as_ref().err(), down_err = ?d.as_ref().err(),
+            "중계 연결에서 응답을 받지 못했거나 중계기가 오류를 냈습니다"
+        );
+    } else {
+        tracing::trace!(id, pooled, sent, received, ms, "중계 연결 종료");
     }
-    tracing::trace!(id, pooled, up = ?u.as_ref().ok(), down = ?d.as_ref().ok(), ms = t0.elapsed().as_millis() as u64, "以묎퀎 ?곌껐 醫낅즺");
     Ok(())
 }
 
-/// 以묎퀎???먯떇 ?꾨줈?몄뒪: `wsl.exe -d gorae -u root --exec /usr/local/bin/gorae-relay`
+/// 자식의 stderr를 최대 2 KB, 0.5초까지 읽는다. wsl.exe 자체 메시지는 UTF-16이라 NUL을 걷어 낸다.
+async fn read_stderr(cerr: Option<ChildStderr>) -> String {
+    let Some(cerr) = cerr else { return String::new() };
+    let mut buf = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_millis(500), cerr.take(2048).read_to_end(&mut buf)).await;
+    buf.retain(|&b| b != 0);
+    String::from_utf8_lossy(&buf).trim().to_string()
+}
+
+/// 중계의 자식 프로세스: `wsl.exe -d gorae -u root --exec /usr/local/bin/gorae-relay`
 fn spawn_relay() -> std::io::Result<Child> {
     wsl::command(wsl::exec_args(RELAY_PROGRAM, std::iter::empty::<&str>()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
 }
 
@@ -192,7 +222,7 @@ impl Pool {
         }
     }
 
-    /// ?????덈뒗 ?곌껐 ?섎굹瑜?爰쇰궦?? ????놁쑝硫??덈줈 ?꾩슫?? 諛섑솚媛믪쓽 bool? ??먯꽌 爰쇰깉?붿?.
+    /// 쓸 수 있는 연결 하나를 꺼낸다. 풀에 없으면 새로 띄운다. 반환값의 bool은 풀에서 꺼냈는지.
     fn take(pool: &Arc<Pool>) -> std::io::Result<(Child, bool)> {
         let found = {
             let mut entries = pool.entries.lock().unwrap();
@@ -204,7 +234,7 @@ impl Pool {
                     found = Some(e.child);
                     break;
                 }
-                // ?ㅻ옒?먭굅???대? ?앸궃 ?곌껐? 踰꾨┛??drop ??kill).
+                // 오래됐거나 이미 끝난 연결은 버린다(drop 시 kill).
             }
             found
         };
@@ -215,7 +245,7 @@ impl Pool {
         }
     }
 
-    /// ???紐⑺몴 ?ш린源뚯? 梨꾩슫?? ?대? 梨꾩슦??以묒씠硫??꾨Т寃껊룄 ?섏? ?딅뒗??
+    /// 풀을 목표 크기까지 채운다. 이미 채우는 중이면 아무것도 하지 않는다.
     fn refill(pool: &Arc<Pool>) {
         if !pool.enabled.load(Ordering::SeqCst) || pool.closed.load(Ordering::SeqCst) {
             return;
@@ -236,7 +266,7 @@ impl Pool {
                         Pool::schedule_expiry(&pool, id);
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "? ?곌껐 ?앹꽦 ?ㅽ뙣");
+                        tracing::warn!(error = %e, "풀 연결 생성 실패");
                         break;
                     }
                 }
@@ -245,7 +275,7 @@ impl Pool {
         });
     }
 
-    /// max_idle ?ㅼ뿉 ???곌껐???꾩쭅 ????덉쑝硫?踰꾨┛?? ?ㅼ떆 梨꾩슦吏???딅뒗???좏쑕 ???꾨줈?몄뒪 ?앹꽦 ?놁쓬).
+    /// max_idle 뒤에 그 연결이 아직 풀에 있으면 버린다. 다시 채우지는 않는다(유휴 중 프로세스 생성 없음).
     fn schedule_expiry(pool: &Arc<Pool>, id: u64) {
         let weak = Arc::downgrade(pool);
         let after = pool.options.max_idle;
@@ -277,12 +307,12 @@ mod tests {
 
     #[tokio::test]
     async fn starts_and_stops_listener() {
-        // 鍮??ы듃瑜??살뼱??以묎퀎瑜??닿퀬 ?ル뒗?? ?ㅼ젣 wsl.exe???곌껐???ㅼ뼱????ㅽ뻾?섎?濡??ш린?쒕뒗 ?꾩슦吏 ?딅뒗??
+        // 빈 포트를 얻어 중계를 열고 닫는다. 실제 wsl.exe는 연결이 들어와야 실행되므로 여기서는 띄우지 않는다.
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let relay = Relay::start(port, PoolOptions::default()).await.unwrap();
         assert_eq!(relay.pooled(), 0);
         relay.stop();
-        // 由ъ뒪?덇? ?ロ삍?쇰?濡?媛숈? ?ы듃瑜??ㅼ떆 ?????덉뼱???쒕떎.
+        // 리스너가 닫혔으므로 같은 포트를 다시 열 수 있어야 한다.
         tokio::time::sleep(Duration::from_millis(50)).await;
         let again = std::net::TcpListener::bind(("127.0.0.1", port));
         assert!(again.is_ok());
