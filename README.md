@@ -12,6 +12,10 @@ Gorae는 설치 한 번으로 전용 WSL2에 Docker 엔진을 준비하고, 가�
 
 ![컨테이너 화면](assets/screenshots/containers.png)
 
+## 다운로드
+
+[**최신 릴리스에서 Gorae-Setup 받기**](https://github.com/Digoro/gorae/releases/latest) — 받은 파일을 실행하면 설치되고 트레이에 상주합니다(관리자 권한 불필요). 직접 빌드하려면 아래 [개발](#개발)을 참고하세요.
+
 ## 왜 Gorae인가
 
 - **가볍습니다.** 앱은 5 MB, 창을 닫아 두면 메모리 약 11 MB, 엔진은 5초 안에 켜집니다.¹
