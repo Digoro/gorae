@@ -15,7 +15,7 @@
 set -eu
 
 # ---------------------------------------------------------------------------
-# 고정 버전. 바꿀 때는 docs/THIRD_PARTY.md도 함께 갱신한다.
+# 고정 버전. 바꿀 때는 THIRD_PARTY.md도 함께 갱신한다.
 # 체크섬 출처: https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/latest-releases.yaml
 ALPINE_BRANCH=v3.25
 ALPINE_VERSION=3.25.0

@@ -1,7 +1,8 @@
 import { Boxes, Database, Layers, SlidersHorizontal } from "lucide-react";
 import { formatSize } from "../format";
 import { useStore } from "../store";
-import { Logo } from "./Logo";
+import logoLight from "../assets/logo.svg";
+import logoDark from "../assets/logo-dark.svg";
 import { Dot } from "./ui";
 import type { Route } from "../types";
 
@@ -21,18 +22,16 @@ function NavButton({ active, onClick, icon, label, count }: { active: boolean; o
 }
 
 export function Sidebar() {
-  const { route, go, engine, containers, images, volumes, overview } = useStore();
+  const { route, go, engine, containers, images, volumes, overview, theme } = useStore();
   const running = engine.kind === "running";
   const is = (n: Route["name"]) => route.name === n || (n === "containers" && route.name === "detail");
   const tone = running ? "ok" : engine.kind === "error" ? "bad" : engine.kind === "stopped" ? "mute" : "warn";
   return (
     <aside className="flex w-[232px] shrink-0 flex-col gap-6 border-r px-3.5 py-5" style={{ borderColor: "var(--line)", background: "var(--side)" }}>
-      <div className="flex items-center gap-2.5 px-2">
-        <Logo />
-        <div className="flex flex-col leading-tight">
-          <span className="text-[17px] font-semibold">Gorae</span>
-          <span className="text-xs" style={{ color: "var(--subtle)" }}>Docker 엔진 매니저</span>
-        </div>
+      <div className="flex flex-col gap-1 px-2">
+        {/* 로고 글자는 윤곽선으로 변환된 브랜드 파일을 그대로 쓴다(docs/BRAND.md). 어두운 배경에서는 흰 글자 판. */}
+        <img src={theme === "dark" ? logoDark : logoLight} alt="Gorae" height={38} style={{ height: 38, width: "auto", alignSelf: "flex-start" }} />
+        <span className="text-xs" style={{ color: "var(--subtle)" }}>Docker 엔진 매니저</span>
       </div>
 
       <nav aria-label="주 메뉴" className="flex flex-col gap-1">

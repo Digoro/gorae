@@ -8,7 +8,7 @@
 **Docker Desktop 없이, Windows에서 Docker를.**
 설치 한 번으로 전용 WSL2에 Docker 엔진을 준비하고, 가벼운 관리 화면으로 컨테이너·이미지·볼륨을 다룹니다.
 
-![Gorae 컨테이너 화면](docs/screenshots/containers.png)
+![Gorae 컨테이너 화면](assets/screenshots/containers.png)
 
 ## 왜 Gorae인가
 
@@ -27,11 +27,11 @@ Compose 프로젝트별 묶음, 포트 클릭으로 `localhost` 열기, `docker 
 
 | 이미지 | 볼륨 |
 |---|---|
-| ![이미지](docs/screenshots/images.png) | ![볼륨](docs/screenshots/volumes.png) |
+| ![이미지](assets/screenshots/images.png) | ![볼륨](assets/screenshots/volumes.png) |
 
 라이트 모드도 있습니다.
 
-![라이트 모드](docs/screenshots/containers-light.png)
+![라이트 모드](assets/screenshots/containers-light.png)
 
 ## 설치
 
@@ -41,7 +41,7 @@ Compose 프로젝트별 묶음, 포트 클릭으로 `localhost` 열기, `docker 
   (관리자 PowerShell에서 `wsl --install --no-distribution` 후 재부팅. Gorae는 켜 주지 않고 안내만 합니다).
   WebView2는 설치 파일에 포함되어 있습니다.
 - 설치 중 선택: Docker 연동(`DOCKER_HOST`, PATH, docker context), 로그인 시 자동 시작, 엔진 데이터 위치.
-- 설치 후 **새 터미널**을 열면 `docker` 명령이 Gorae 엔진을 씁니다. 사일런트 설치는 [docs/installer.md](docs/installer.md).
+- 설치 후 **새 터미널**을 열면 `docker` 명령이 Gorae 엔진을 씁니다.
 
 ## 할 수 있는 것
 
@@ -82,12 +82,11 @@ docker load -i nginx.tar                      # 오프라인 PC
 
 ## 개발
 
-- 구성: `src-tauri/`(Rust, Tauri 2), `ui/`(React·TypeScript·Tailwind), `tools/gorae-relay/`(배포판 안 중계기), `scripts/`.
-- 배포판 이미지: `scripts/build-rootfs.ps1` → `dist\gorae-rootfs.tar` ([docs/rootfs.md](docs/rootfs.md)).
-- 설치 파일: `scripts\build-installer.ps1` ([docs/installer.md](docs/installer.md)). `-SkipBuild`를 쓰려면 먼저
+- 구성: `src-tauri/`(Rust, Tauri 2), `ui/`(React·TypeScript·Tailwind), `tools/gorae-relay/`(배포판 안 중계기), `scripts/`, `installer/`(Inno Setup).
+- 배포판 이미지: `scripts/build-rootfs.ps1` → `dist\gorae-rootfs.tar`.
+- 설치 파일: `scripts\build-installer.ps1`. `-SkipBuild`를 쓰려면 먼저
   `node ui\node_modules\@tauri-apps\cli\tauri.js build --no-bundle`로 만든 exe여야 합니다(그냥 `cargo build --release`의 exe는 화면 파일이 없어 창이 비어 있습니다).
-- 문서: [docs/engine.md](docs/engine.md), [docs/docker.md](docs/docker.md), [docs/ui.md](docs/ui.md),
-  [docs/docker-integration.md](docs/docker-integration.md), [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
+- 브랜드(로고, 색, 글꼴) 규칙: [docs/BRAND.md](docs/BRAND.md). 서드파티 구성요소와 라이선스: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ---
 

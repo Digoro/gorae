@@ -1,5 +1,5 @@
 //! 화면에 보여 줄 모델과 순수 변환 함수.
-//! Docker API 응답(bollard 모델)을 시안(docs/Gorae-design-handoff)이 쓰는 형태로 바꾼다.
+//! Docker API 응답(bollard 모델)을 시안(화면)이 쓰는 형태로 바꾼다.
 //! 네트워크·UI와 무관한 순수 함수라서 단위 테스트로 검증한다.
 
 use serde::Serialize;

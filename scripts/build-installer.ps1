@@ -12,7 +12,7 @@ param([switch]$SkipBuild, [switch]$NoWebView2)
 $ErrorActionPreference = 'Stop'
 
 # WebView2 Evergreen Standalone 설치기(x64). 주소는 Microsoft가 최신 파일로 계속 바꾸는 고정 링크라,
-# 내려받은 파일이 아래 해시와 다르면 중단한다. 새 버전이면 서명(Microsoft Corporation)을 확인한 뒤 해시와 docs/THIRD_PARTY.md를 함께 갱신한다.
+# 내려받은 파일이 아래 해시와 다르면 중단한다. 새 버전이면 서명(Microsoft Corporation)을 확인한 뒤 해시와 THIRD_PARTY.md를 함께 갱신한다.
 $WebView2 = @{
     Url    = 'https://go.microsoft.com/fwlink/p/?LinkId=2124701'
     File   = 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
@@ -61,7 +61,7 @@ if (-not $NoWebView2) {
     }
     $actual = (Get-FileHash $wv2 -Algorithm SHA256).Hash
     if ($actual -ne $WebView2.Sha256.ToUpper()) {
-        throw "WebView2 설치기의 해시가 고정값과 다릅니다(Microsoft가 새 버전을 올렸을 수 있습니다).`n  기대: $($WebView2.Sha256)`n  실제: $($actual.ToLower())`n  서명을 확인한 뒤 이 스크립트와 docs/THIRD_PARTY.md의 해시를 갱신하세요."
+        throw "WebView2 설치기의 해시가 고정값과 다릅니다(Microsoft가 새 버전을 올렸을 수 있습니다).`n  기대: $($WebView2.Sha256)`n  실제: $($actual.ToLower())`n  서명을 확인한 뒤 이 스크립트와 THIRD_PARTY.md의 해시를 갱신하세요."
     }
     $sig = Get-AuthenticodeSignature $wv2
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch [regex]::Escape($WebView2.Signer)) {
@@ -83,7 +83,7 @@ $defs = @(
     "/DRootfsTar=$rootfs",
     "/DCliDir=$cli",
     "/DLicensesDir=$licenses",
-    "/DThirdParty=$(Join-Path $Repo 'docs\THIRD_PARTY.md')",
+    "/DThirdParty=$(Join-Path $Repo 'THIRD_PARTY.md')",
     "/DIconFile=$(Join-Path $Repo 'src-tauri\icons\icon.ico')",
     "/DOutDir=$OutDir"
 )

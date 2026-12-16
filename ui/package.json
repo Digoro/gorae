@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource/noto-sans-kr": "^5.3.2",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* 디자인 토큰: docs/Gorae-design-handoff/HANDOFF.md §3 */
+/* 디자인 토큰. 색과 글꼴 규칙은 docs/BRAND.md */
 :root,
 [data-theme="dark"] {
   --bg: #09090b; --side: #0c0c0f; --surface: #0f0f12; --inset: #111114;
@@ -29,11 +29,13 @@ html, body, #root { margin: 0; height: 100%; }
 body {
   background: var(--bg);
   color: var(--fg);
-  /* 웹폰트를 번들하지 않고 시스템 폰트로 폴백한다(오프라인·단일 설치). */
-  font-family: "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  /* 본문: Noto Sans KR(400/700, 앱에 번들). 번들 글꼴이 실패해도 읽히도록 시스템 글꼴로 폴백한다. docs/BRAND.md */
+  font-family: "Noto Sans KR", "Malgun Gothic", "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
 }
+/* 화면 제목: 한글은 Noto Sans KR Bold, 자간 -1.5% */
+h1, h2 { font-weight: 700; letter-spacing: -0.015em; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 공통 부품 (시안의 .card, .row, .kv, .btn 등) */

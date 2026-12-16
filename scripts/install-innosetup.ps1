@@ -1,5 +1,5 @@
 ﻿# 설치기 빌드 도구(Inno Setup)를 저장소의 tools\innosetup 에 사용자 권한으로 설치한다. 관리자 권한 불필요.
-# 버전과 SHA-256은 아래에 고정하고 docs/THIRD_PARTY.md 에도 적는다. 체크섬과 Authenticode 서명을 모두 확인한다.
+# 버전과 SHA-256은 아래에 고정하고 THIRD_PARTY.md 에도 적는다. 체크섬과 Authenticode 서명을 모두 확인한다.
 #
 # 사용: powershell -ExecutionPolicy Bypass -File scripts\install-innosetup.ps1
 

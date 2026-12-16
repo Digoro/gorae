@@ -13,9 +13,13 @@
 | Gorae | Docker 엔진 대체 | #0FC2A8 → #7BE8D6 |
 | Wally | 작업 관리자 | #FF3D63 → #FF9AAE |
 
-## 워드마크
-- 글꼴 Outfit SemiBold(600), 자간 -1.5%, 색 #10272E. 세 도구 모두 같은 크기 비율.
-- `logo.svg`는 글자를 윤곽선으로 변환해 두었으므로 글꼴 없이도 그대로 렌더링된다.
+## 글꼴
+- 워드마크(로고 글자): **Outfit SemiBold (600)**, 자간 -1.5%, 색 #10272E. 세 도구 모두 같은 크기 비율.
+- 화면 제목: Outfit SemiBold, 자간 -1.5%. 한글 제목은 Outfit에 한글이 없으므로 아래 본문 글꼴의 Bold를 쓴다.
+- 본문과 UI: 영문과 숫자는 Outfit이 아니라 본문 글꼴을 그대로 쓴다. 한글 본문은 **Noto Sans KR**(400/700) 또는 **Pretendard**.
+- 라이선스: Outfit, Noto Sans KR, Pretendard 모두 SIL Open Font License 1.1이라 사내 도구와 상업용으로 사용 가능하다.
+- 앱에 내장: `npm i @fontsource/outfit @fontsource/noto-sans-kr` 후 `import '@fontsource/outfit/600.css'` 처럼 필요한 굵기만 불러온다(CDN을 쓰지 말고 번들한다).
+- `logo.svg`는 글자를 윤곽선으로 변환해 두었으므로 글꼴 설치 없이 그대로 렌더링된다. 로고 글자를 텍스트로 다시 쓰지 말고 이 파일을 쓴다.
 
 ## 파일
 - `mark.svg`: 마크 단독(512 기준 벡터). 앱 아이콘과 트레이 아이콘의 원본.

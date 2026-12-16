@@ -5,7 +5,7 @@
 #   dist\cli\cli-plugins\docker-buildx.exe
 #   dist\cli\cli-plugins\docker-compose.exe
 #
-# 버전과 SHA-256은 아래에 고정하고 docs/THIRD_PARTY.md 에도 적는다. 값을 바꿀 때는 둘을 함께 고친다.
+# 버전과 SHA-256은 아래에 고정하고 THIRD_PARTY.md 에도 적는다. 값을 바꿀 때는 둘을 함께 고친다.
 # 다운로드 파일은 dist\cache\cli 에 보관하고(체크섬이 맞으면 다시 받지 않는다), 체크섬이 다르면 중단한다.
 #
 # 사용: powershell -ExecutionPolicy Bypass -File scripts\fetch-docker-cli.ps1 [-Force]
