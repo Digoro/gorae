@@ -149,9 +149,10 @@ async fn handle_connection(sock: TcpStream, pool: Arc<Pool>, id: u64) -> std::io
         });
     }
 
-    // 클라이언트 → 엔진. 클라이언트가 송신을 닫으면(EOF) 자식 stdin만 닫는다(half-close 보존).
+    // 클라이언트 → 엔진. create 요청의 Windows 경로를 고치며 복사한다(pathfix.rs).
+    // 클라이언트가 송신을 닫으면(EOF) 자식 stdin만 닫는다(half-close 보존).
     let up = async move {
-        let r = tokio::io::copy(&mut rd, &mut cin).await;
+        let r = super::pathfix::forward_requests(&mut rd, &mut cin).await;
         let _ = cin.shutdown().await;
         drop(cin);
         r

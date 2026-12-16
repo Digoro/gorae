@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod decode;
 pub mod error;
 pub mod network;
+pub mod pathfix;
 pub mod ping;
 pub mod relay;
 pub mod wsl;
