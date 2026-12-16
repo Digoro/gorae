@@ -31,7 +31,7 @@ export function Sidebar() {
       <div className="flex flex-col gap-1 px-2">
         {/* 로고 글자는 윤곽선으로 변환된 브랜드 파일을 그대로 쓴다(docs/BRAND.md). 어두운 배경에서는 흰 글자 판. */}
         <img src={theme === "dark" ? logoDark : logoLight} alt="Gorae" height={38} style={{ height: 38, width: "auto", alignSelf: "flex-start" }} />
-        <span className="text-xs" style={{ color: "var(--subtle)" }}>Docker 엔진 매니저</span>
+        <span className="text-xs" style={{ color: "var(--subtle)" }}><b style={{ color: "var(--accent)", fontWeight: 700 }}>Docker</b> 엔진 매니저</span>
       </div>
 
       <nav aria-label="주 메뉴" className="flex flex-col gap-1">
