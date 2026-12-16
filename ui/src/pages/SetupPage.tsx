@@ -49,7 +49,7 @@ export function SetupPage() {
         <Logo size={36} />
         <div>
           <div className="text-xl font-semibold">Gorae 설치</div>
-          <div className="text-[13px]" style={{ color: "var(--muted)" }}>Docker 엔진이 저장될 위치를 선택하세요</div>
+          <div className="text-[13px]" style={{ color: "var(--muted)" }}>Docker 엔진 매니저 · 엔진이 저장될 위치를 선택하세요</div>
         </div>
       </div>
 

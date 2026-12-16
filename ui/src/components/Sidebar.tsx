@@ -31,7 +31,7 @@ export function Sidebar() {
         <Logo />
         <div className="flex flex-col leading-tight">
           <span className="text-[17px] font-semibold">Gorae</span>
-          <span className="text-xs" style={{ color: "var(--subtle)" }}>고래</span>
+          <span className="text-xs" style={{ color: "var(--subtle)" }}>Docker 엔진 매니저</span>
         </div>
       </div>
 
