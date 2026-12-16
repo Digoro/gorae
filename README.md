@@ -1,4 +1,9 @@
-# Gorae
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/gorae/logo-dark.svg">
+    <img src="docs/gorae/logo.svg" alt="Gorae" height="72">
+  </picture>
+</h1>
 
 **Docker Desktop 없이, Windows에서 Docker를.**
 설치 한 번으로 전용 WSL2에 Docker 엔진을 준비하고, 가벼운 관리 화면으로 컨테이너·이미지·볼륨을 다룹니다.

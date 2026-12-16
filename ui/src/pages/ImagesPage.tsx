@@ -136,7 +136,7 @@ export function ImagesPage() {
                     <span>{pull.percent != null ? `${Math.floor(pull.percent)}%` : ""}</span>
                   </div>
                   <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pull.percent != null ? Math.floor(pull.percent) : undefined} className="h-1.5 overflow-hidden rounded-full" style={{ background: "var(--mute-bg)" }}>
-                    <div className="h-full rounded-full" style={{ width: `${pull.percent ?? 4}%`, background: "var(--accent)", transition: "width .15s" }} />
+                    <div className="h-full rounded-full" style={{ width: `${pull.percent ?? 4}%`, background: "linear-gradient(90deg, var(--accent), var(--accent2))", transition: "width .15s" }} />
                   </div>
                 </div>
               )}

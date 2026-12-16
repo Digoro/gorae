@@ -11,7 +11,8 @@
   --bad: #f87171; --bad-bg: rgba(248, 113, 113, 0.12);
   --mute-bg: rgba(161, 161, 170, 0.14); --nav-on: rgba(255, 255, 255, 0.07);
   --hov: rgba(255, 255, 255, 0.03); --tag: rgba(255, 255, 255, 0.06);
-  --accent: #2dd4bf; --on-accent: #042f2e;
+  /* 브랜드 그라데이션 #0FC2A8 → #7BE8D6 (docs/BRAND.md) */
+  --accent: #0FC2A8; --accent2: #7BE8D6; --on-accent: #04302a;
 }
 [data-theme="light"] {
   --bg: #fafafa; --side: #f4f4f5; --surface: #ffffff; --inset: #f4f4f5;
@@ -60,7 +61,7 @@ button:disabled { cursor: default; }
   padding: 8px 14px; border-radius: 8px; font-size: 14px; font-weight: 500;
   border: 1px solid var(--line3); background: transparent; color: var(--fg);
 }
-.btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn-primary { border-color: var(--accent); background: linear-gradient(90deg, var(--accent), var(--accent2)); color: var(--on-accent); font-weight: 600; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
   border: 0; border-radius: 6px; background: transparent; color: var(--muted);
