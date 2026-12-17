@@ -3,7 +3,7 @@ import { api, openLogs, openStats } from "../api";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EnginePanel } from "../components/EnginePanel";
 import { Header } from "../components/Header";
-import { Alert, Badge, Dot, toneOf } from "../components/ui";
+import { Alert, Badge, Dot, Spinner, toneOf } from "../components/ui";
 import { errorText, formatPercent, formatSize } from "../format";
 import { useStore } from "../store";
 import type { ContainerDetail, LogLevel, LogLine, StatsView } from "../types";
@@ -97,12 +97,13 @@ export function DetailPage({ id }: { id: string }) {
   return (
     <>
       <Header title={title} />
-      <main className="flex flex-col gap-5 p-6">
+      <main className={`flex flex-col gap-5 p-6 ${tab === "logs" && detail ? "min-h-0 flex-1" : ""}`}>
         {!running ? (
           <EnginePanel />
         ) : !detail ? (
-          <div className="flex flex-col items-start gap-3">
-            <div style={{ color: "var(--muted)" }}>{loadError ? `컨테이너를 읽지 못했습니다: ${loadError}` : "불러오는 중입니다…"}</div>
+          <div className="flex flex-col items-center justify-center gap-3 py-24" role="status">
+            {!loadError && <Spinner size={30} color="var(--accent)" />}
+            <div style={{ color: "var(--muted)" }}>{loadError ? `컨테이너를 읽지 못했습니다: ${loadError}` : "컨테이너 정보를 불러오는 중입니다…"}</div>
             {loadError && <button className="btn" onClick={() => go({ name: "containers" })}>목록으로</button>}
           </div>
         ) : (
@@ -325,7 +326,7 @@ function Logs({ id, isRunning, restarting }: { id: string; isRunning: boolean; r
   const liveTone = live && isRunning ? "var(--ok)" : restarting ? "var(--warn)" : "var(--muted)";
   const liveLabel = live && isRunning ? "실시간 수신 중" : restarting ? "재연결 중…" : "컨테이너가 중지됨";
   return (
-    <section className="card overflow-hidden">
+    <section className="card flex min-h-[240px] flex-1 flex-col overflow-hidden">
       <div className="flex flex-wrap justify-between gap-2 border-b px-4 py-3 text-[13px]" style={{ borderColor: "var(--line)" }}>
         <span className="font-semibold">로그</span>
         <span className="inline-flex items-center gap-1.5" style={{ color: liveTone }}>
@@ -340,7 +341,7 @@ function Logs({ id, isRunning, restarting }: { id: string; isRunning: boolean; r
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
-        className="flex max-h-[420px] min-h-[120px] flex-col gap-[3px] overflow-auto px-4 py-3.5"
+        className="flex min-h-0 flex-1 flex-col gap-[3px] overflow-auto px-4 py-3.5"
         style={{ background: "var(--bg)" }}
         tabIndex={0}
         aria-label="컨테이너 로그"
