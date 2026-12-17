@@ -1,6 +1,6 @@
 [package]
 name = "gorae"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "Lightweight Docker Engine manager for Windows (WSL2)"
 publish = false
