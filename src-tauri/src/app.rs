@@ -192,6 +192,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     });
     let engine = state.engine.clone();
     let mut changes = state.feed.subscribe();
+    // 게시 포트(`-p`)를 Windows localhost로 이어 준다. 태스크는 앱이 끝날 때까지 산다.
+    tauri::async_runtime::spawn(crate::docker::forward::run(engine.clone(), state.feed.subscribe()));
     app.manage(state);
 
     let tray = build_tray(app)?;

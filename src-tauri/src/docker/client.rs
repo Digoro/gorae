@@ -93,6 +93,18 @@ impl DockerApi {
         Ok(EngineVersion { version: v.version.unwrap_or_default(), api_version: v.api_version.unwrap_or_default() })
     }
 
+    /// 실행 중인 컨테이너가 게시한, Windows localhost로 이어 줄 수 있는 TCP 포트(`forwardable_ports` 규칙).
+    pub async fn forward_ports(&self) -> Result<Vec<u16>> {
+        let opts = ListContainersOptionsBuilder::default().all(false).build();
+        let list = self.docker.list_containers(Some(opts)).await?;
+        let ports: Vec<_> = list
+            .into_iter()
+            .flat_map(|c| c.ports.unwrap_or_default())
+            .map(|p| (p.ip.unwrap_or_default(), p.public_port, enum_str(&p.typ)))
+            .collect();
+        Ok(forwardable_ports(&ports))
+    }
+
     pub async fn list_containers(&self) -> Result<Vec<ContainerRow>> {
         let opts = ListContainersOptionsBuilder::default().all(true).build();
         let list = self.docker.list_containers(Some(opts)).await?;

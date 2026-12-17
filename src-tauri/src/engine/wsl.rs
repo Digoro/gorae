@@ -1,6 +1,7 @@
 //! wsl.exe 호출. 모든 호출은 콘솔 창이 뜨지 않도록 CREATE_NO_WINDOW로 실행한다.
 
 use std::ffi::{OsStr, OsString};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -132,6 +133,22 @@ where
     };
     tracing::debug!(code = ?result.code, msg = %result.message(), "wsl.exe 종료");
     Ok(result)
+}
+
+/// 배포판의 eth0 IPv4 주소. Windows에서 `<주소>:<포트>`로 컨테이너 게시 포트에 직접 접속할 수 있다.
+/// WSL을 다시 시작하면 바뀔 수 있으므로 오래 들고 있지 않는다.
+pub async fn distro_ip() -> Result<Ipv4Addr, EngineError> {
+    let out = run(exec_args("/sbin/ip", ["-4", "-o", "addr", "show", "eth0"]), Duration::from_secs(15)).await?;
+    if !out.success() {
+        return Err(out.to_error(ErrorKind::Other));
+    }
+    parse_ipv4(&out.stdout).ok_or_else(|| EngineError::new(ErrorKind::Other, format!("배포판 IP를 찾지 못했습니다: {}", out.stdout.trim())))
+}
+
+/// `ip -4 -o addr show eth0` 출력에서 첫 주소를 꺼낸다: `2: eth0    inet 172.22.28.175/20 brd ...`
+pub fn parse_ipv4(s: &str) -> Option<Ipv4Addr> {
+    let rest = &s[s.find("inet ")? + 5..];
+    rest.split(['/', ' ']).next()?.parse().ok()
 }
 
 /// wsl.exe 자체를 실행하지 못한 경우. 파일이 없으면 WSL 미설치로 본다.
@@ -389,6 +406,14 @@ mod tests {
         let e = o.to_error(ErrorKind::Other);
         assert_eq!(e.kind, ErrorKind::VirtualizationDisabled);
         assert!(e.detail.contains("HCS_E_HYPERV_NOT_INSTALLED"));
+    }
+
+    #[test]
+    fn parses_distro_ip() {
+        let out = "2: eth0    inet 172.22.28.175/20 brd 172.22.31.255 scope global eth0\\       valid_lft forever preferred_lft forever";
+        assert_eq!(parse_ipv4(out), Some(Ipv4Addr::new(172, 22, 28, 175)));
+        assert_eq!(parse_ipv4(""), None);
+        assert_eq!(parse_ipv4("2: eth0 link/ether"), None);
     }
 
     #[test]

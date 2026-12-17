@@ -280,6 +280,20 @@ pub fn published_tcp_ports(ports: &[(Option<u16>, u16, String)]) -> Vec<u16> {
     v
 }
 
+/// Windows `127.0.0.1`로 이어 줄 수 있는 게시 TCP 포트(중복 제거, 오름차순).
+/// 입력은 (호스트 IP, 호스트 포트, 프로토콜). 호스트 IP가 비었거나 `0.0.0.0`/`::`인 것만 고른다:
+/// `127.0.0.1`로 게시한 포트는 WSL 안 루프백에만 묶여 배포판 IP로는 닿지 않는다.
+pub fn forwardable_ports(ports: &[(String, Option<u16>, String)]) -> Vec<u16> {
+    let mut v: Vec<u16> = ports
+        .iter()
+        .filter(|(ip, _, proto)| matches!(ip.as_str(), "" | "0.0.0.0" | "::") && (proto == "tcp" || proto.is_empty()))
+        .filter_map(|(_, p, _)| *p)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
 fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@,+%".contains(c)) {
         s.to_string()
@@ -655,6 +669,21 @@ mod tests {
     fn port_binding_text() {
         assert_eq!(format_port_binding("127.0.0.1", "8080", "80/tcp"), "127.0.0.1:8080 → 80/tcp");
         assert_eq!(format_port_binding("", "8080", "80/tcp"), "0.0.0.0:8080 → 80/tcp");
+    }
+
+    #[test]
+    fn forwardable_ports_skip_loopback_udp_and_unpublished() {
+        let p = |ip: &str, port: Option<u16>, proto: &str| (ip.to_string(), port, proto.to_string());
+        let ports = vec![
+            p("0.0.0.0", Some(5433), "tcp"),
+            p("::", Some(5433), "tcp"),
+            p("", Some(8080), "tcp"),
+            p("127.0.0.1", Some(5432), "tcp"),
+            p("0.0.0.0", Some(53), "udp"),
+            p("0.0.0.0", None, "tcp"),
+        ];
+        assert_eq!(forwardable_ports(&ports), vec![5433, 8080]);
+        assert!(forwardable_ports(&[]).is_empty());
     }
 
     #[test]

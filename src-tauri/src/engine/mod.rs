@@ -12,6 +12,7 @@ pub mod error;
 pub mod network;
 pub mod pathfix;
 pub mod ping;
+pub mod portfwd;
 pub mod relay;
 pub mod wsl;
 
